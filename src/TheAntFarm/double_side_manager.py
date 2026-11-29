@@ -2,7 +2,6 @@ import platform
 
 import cv2
 import numpy as np
-from PySide6 import QtMultimedia
 
 
 class DoubleSideManager:
@@ -16,6 +15,8 @@ class DoubleSideManager:
 
     @staticmethod
     def list_cameras_indexes():
+        from PySide6 import QtMultimedia  # only when the cameras are listed: the core can run without it
+
         arr = []
         info = QtMultimedia.QMediaDevices.videoInputs()
         for cameraDevice in info:
