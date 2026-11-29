@@ -1,6 +1,7 @@
 """The daemon and its clients: the JSON protocol, one driver, uploads, HTTP, and a job driven over WebSocket."""
 
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -107,7 +108,7 @@ def _driver(server, qtbot):
     return client
 
 
-def _http(server, qtbot, path, token=None, data=None):
+def _http(server, qtbot, path, token=None, data=None, raw=False):
     """The request runs in a thread: the server answers from this thread's event loop."""
     url = f"http://127.0.0.1:{server.port}{path}" + (f"?token={token}" if token else "")
     request = urllib.request.Request(url, data=data, method="POST" if data else "GET")
@@ -116,7 +117,8 @@ def _http(server, qtbot, path, token=None, data=None):
     def fetch():
         try:
             with urllib.request.urlopen(request, timeout=5) as answer:
-                result.append((answer.status, json.loads(answer.read())))
+                body = answer.read()
+                result.append((answer.status, (answer.headers, body) if raw else json.loads(body)))
         except urllib.error.HTTPError as e:
             result.append((e.code, json.loads(e.read())))
 
@@ -318,3 +320,50 @@ class TestAJobOverTheDaemon:
         qtbot.waitUntil(lambda: bool(done), timeout=60000)
 
         assert server.driver is None
+
+
+PAGE = Path(__file__).parent.parent.parent / "src" / "TheAntFarm" / "remote" / "pendant.html"
+
+
+class TestPendant:
+    """The web page: served without a token (it holds no data), and in step with the protocol."""
+
+    @pytest.fixture
+    def server(self, core, tmp_path):
+        from remote.server import RemoteServer
+
+        server = RemoteServer(core, str(tmp_path / "uploads"), token="s3cret")
+        assert server.listen("127.0.0.1", 0)
+        yield server
+        server.close()
+
+    @pytest.mark.parametrize("path", ["/", "/pendant"])
+    def test_the_page_is_served(self, server, qtbot, path):
+        code, (headers, body) = _http(server, qtbot, path, raw=True)
+
+        assert code == 200
+        assert headers["Content-Type"].startswith("text/html")
+        assert b"<title>The Ant Farm pendant</title>" in body
+
+    def test_every_command_of_the_page_exists(self):
+        from remote import protocol
+        from shape_core.commands_manager import CommandManager
+
+        script = PAGE.read_text(encoding="utf-8")
+        commands = set(re.findall(r'command\("(\w+)"', script))
+        machine = set(re.findall(r'machine\("(\w+)"', script)) | set(re.findall(r'data-cmd="(\w+)"', script))
+
+        assert commands and commands <= set(protocol.COMMANDS), commands - set(protocol.COMMANDS)
+        assert {"jog", "set_wps", "goto"} <= machine
+        assert machine <= set(CommandManager.CMDS), machine - set(CommandManager.CMDS)
+
+    def test_every_event_of_the_page_exists(self):
+        from remote import protocol
+
+        script = PAGE.read_text(encoding="utf-8")
+        handlers = script[script.index("const events = {") : script.index("function receive")]
+        names = set(re.findall(r"^  (\w+): ", handlers, re.MULTILINE))
+
+        assert names <= set(protocol.EVENTS) | {protocol.GCODE_INFO_EVENT}, names
+        # Like the Control tab, the driver stops the job when the controller asks for it.
+        assert {"stop_send_s", "line_rejected_s", "update_status_s", "open_port_s"} <= names

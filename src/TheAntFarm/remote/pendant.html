@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Ant Farm pendant</title>
+<style>
+  :root { --bg: #f4f4f2; --card: #fff; --ink: #1d1d1b; --muted: #6b6b66; --line: #d9d9d4;
+          --accent: #2d6a4f; --warn: #b5651d; --bad: #b42318; --radius: 10px; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #22221f; --ink: #ecece8; --muted: #a0a09a; --line: #3a3a36;
+            --accent: #52b788; --warn: #e0a458; --bad: #f97066; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 14px;
+           background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+  header h1 { font-size: 16px; margin: 0 auto 0 0; }
+  main { display: grid; gap: 12px; padding: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 10px; }
+  button, select, input { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line);
+                          border-radius: 8px; padding: 8px 10px; min-height: 40px; }
+  button { cursor: pointer; }
+  button:disabled, select:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+  button.attention { outline: 3px solid var(--warn); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .grow { flex: 1; min-width: 0; }
+  .state { font-weight: 700; padding: 4px 10px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
+  .state.run { color: var(--accent); } .state.hold { color: var(--warn); } .state.alarm { color: var(--bad); }
+  .dro { display: grid; grid-template-columns: auto 1fr 1fr; gap: 2px 12px; font-variant-numeric: tabular-nums; }
+  .dro .axis { font-weight: 700; } .dro .w { font-size: 24px; font-weight: 600; text-align: right; }
+  .dro .m { color: var(--muted); text-align: right; align-self: end; }
+  .muted { color: var(--muted); }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr) 16px 1fr; gap: 6px; }
+  .pad button { min-height: 52px; font-weight: 600; }
+  progress { width: 100%; height: 14px; }
+  #console { height: 220px; overflow: auto; font: 12px/1.35 ui-monospace, monospace; white-space: pre-wrap;
+             background: var(--bg); border-radius: 8px; padding: 8px; margin: 0; }
+  #banner { display: none; padding: 10px 14px; background: var(--warn); color: #000; }
+  #banner.show { display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>The Ant Farm</h1>
+  <span id="link" class="muted">Connecting…</span>
+  <span id="role" class="muted"></span>
+  <button id="control" disabled>Take control</button>
+</header>
+<div id="banner" role="alert"></div>
+<main>
+  <section aria-labelledby="h-machine">
+    <h2 id="h-machine">Machine</h2>
+    <div class="row"><span id="state" class="state">–</span><span id="info" class="muted grow"></span></div>
+    <div class="dro" aria-label="Position">
+      <span></span><span class="muted" style="text-align:right">Work</span><span class="muted" style="text-align:right">Machine</span>
+      <span class="axis">X</span><span class="w" id="wx">–</span><span class="m" id="mx">–</span>
+      <span class="axis">Y</span><span class="w" id="wy">–</span><span class="m" id="my">–</span>
+      <span class="axis">Z</span><span class="w" id="wz">–</span><span class="m" id="mz">–</span>
+    </div>
+    <p class="muted" id="feeds"></p>
+    <div class="row">
+      <select id="ports" class="grow" aria-label="Port"></select>
+      <select id="baud" aria-label="Baud rate"><option>115200</option></select>
+      <button id="refresh" data-driver>Refresh</button>
+      <button id="connect" class="primary" data-driver>Connect</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-jog">
+    <h2 id="h-jog">Jog</h2>
+    <div class="row">
+      <label for="step">Step</label>
+      <select id="step"><option>0.01</option><option>0.1</option><option selected>1</option><option>10</option></select>
+      <span class="muted">mm</span>
+    </div>
+    <div class="pad">
+      <span></span><button data-jog="0,1,0" data-driver aria-label="Y plus">Y+</button><span></span><span></span>
+      <button data-jog="0,0,1" data-driver aria-label="Z plus">Z+</button>
+      <button data-jog="-1,0,0" data-driver aria-label="X minus">X−</button>
+      <button id="cancel" data-driver title="Stop the jog">■</button>
+      <button data-jog="1,0,0" data-driver aria-label="X plus">X+</button><span></span><span></span>
+      <span></span><button data-jog="0,-1,0" data-driver aria-label="Y minus">Y−</button><span></span><span></span>
+      <button data-jog="0,0,-1" data-driver aria-label="Z minus">Z−</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button data-cmd="homing" data-driver>Home</button>
+      <button data-cmd="unlock" data-driver>Unlock</button>
+      <button data-wps="0,0,null" data-driver>Zero XY</button>
+      <button data-wps="null,null,0" data-driver>Zero Z</button>
+      <button id="goto0" data-driver>Go to XY 0</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-job">
+    <h2 id="h-job">Job</h2>
+    <div class="row">
+      <select id="files" class="grow" aria-label="G-code file"><option value="">No file</option></select>
+      <label class="muted"><input id="upload" type="file" accept=".gcode,.nc,.ngc,.tap,.txt" data-driver hidden>
+        <button id="pick" data-driver>Upload…</button></label>
+    </div>
+    <p class="muted" id="bbox"></p>
+    <progress id="progress" max="100" value="0"></progress>
+    <p class="muted" id="elapsed"></p>
+    <div class="row">
+      <button id="start" class="primary" data-driver disabled>Start</button>
+      <button id="pause" data-driver>Pause / Resume</button>
+      <button id="stop" class="danger" data-driver>Stop</button>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-console">
+    <h2 id="h-console">Console</h2>
+    <form id="sendform" class="row">
+      <input id="line" class="grow" placeholder="G-code line, $$, ?" autocomplete="off" data-driver aria-label="Command">
+      <button data-driver>Send</button>
+    </form>
+    <pre id="console" aria-live="polite"></pre>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const token = params.get("token");
+const MAX_CONSOLE = 400;
+let ws = null, role = "observer", state = {}, linkOpen = false, nextId = 0, retry = 1000;
+let files = {};            // daemon path → bbox (or null)
+let wanted = "";           // the file chosen in the list
+let lastStatus = {};
+const replies = {};
+
+function fmt(v) { return typeof v === "number" ? v.toFixed(3) : "–"; }
+function log(text, cls) {
+  const box = $("console"), line = document.createElement("div");
+  line.textContent = text.replace(/\s+$/, "");
+  if (cls) line.style.color = cls;
+  box.appendChild(line);
+  while (box.childNodes.length > MAX_CONSOLE) box.removeChild(box.firstChild);
+  box.scrollTop = box.scrollHeight;
+}
+function banner(text) { const b = $("banner"); b.textContent = text || ""; b.classList.toggle("show", !!text); }
+function send(message) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(message)); }
+function command(name, args = [], onReply) {
+  const id = ++nextId;
+  if (onReply) replies[id] = onReply;
+  send({ type: "command", id, name, args });
+}
+function machine(key, values) { command("machine_command", [key, values]); }
+
+function busy() {
+  const s = (lastStatus.state || "").toLowerCase();
+  return s === "run" || s.startsWith("hold") || s === "home" || s === "jog";
+}
+function refreshControls() {
+  const driver = role === "driver";
+  document.querySelectorAll("[data-driver]").forEach((el) => { el.disabled = !driver; });
+  $("control").textContent = driver ? "Release control" : "Take control";
+  $("control").disabled = !ws || ws.readyState !== 1 || (!driver && state.driver);
+  $("role").textContent = driver ? "You drive" : (state.driver ? "Someone else drives" : "Watching");
+  $("connect").textContent = linkOpen ? "Disconnect" : "Connect";
+  $("ports").disabled = !driver || linkOpen;
+  const running = busy();
+  document.querySelectorAll("[data-jog],[data-cmd],[data-wps],#goto0").forEach((el) => {
+    el.disabled = !driver || !linkOpen || (running && (lastStatus.state || "").toLowerCase() !== "jog");
+  });
+  $("start").disabled = !driver || !linkOpen || running || !wanted || !files[wanted];
+  $("pause").disabled = !driver || !linkOpen;
+  $("stop").disabled = !driver || !linkOpen;
+  $("pause").classList.toggle("attention", (lastStatus.state || "").toLowerCase() === "hold:0");
+}
+
+function showStatus(st) {
+  lastStatus = st;
+  const s = st.state || "–", el = $("state");
+  el.textContent = s;
+  el.className = "state " + (/^run|jog/i.test(s) ? "run" : /^hold|door/i.test(s) ? "hold" : /^alarm/i.test(s) ? "alarm" : "");
+  const w = st.wpos || [], m = st.mpos || [];
+  ["x", "y", "z"].forEach((a, i) => { $("w" + a).textContent = fmt(w[i]); $("m" + a).textContent = fmt(m[i]); });
+  const parts = [];
+  if (st.curfeed !== undefined) parts.push(`F ${st.curfeed}`);
+  if (st.curspindle !== undefined) parts.push(`S ${st.curspindle}`);
+  if (st.OvFeed !== undefined) parts.push(`Ov ${st.OvFeed}/${st.OvRapid}/${st.OvSpindle} %`);
+  if (st.pins) parts.push(`Pins ${st.pins}`);
+  $("feeds").textContent = parts.join("  ·  ");
+  refreshControls();
+}
+function showInfo() {
+  $("info").textContent = [state.firmware || "", state.homed ? "homed" : "not homed"].filter(Boolean).join(" · ");
+}
+function showFiles() {
+  const list = $("files"), keep = wanted;
+  list.innerHTML = "";
+  const none = document.createElement("option"); none.value = ""; none.textContent = "Choose a file"; list.appendChild(none);
+  Object.keys(files).sort().forEach((path) => {
+    const o = document.createElement("option"); o.value = path; o.textContent = path.split(/[\\/]/).pop();
+    list.appendChild(o);
+  });
+  list.value = keep in files ? keep : "";
+  showBbox();
+}
+function showBbox() {
+  const b = files[wanted];
+  $("bbox").textContent = b ? `X ${fmt(b[0])}…${fmt(b[3])}  Y ${fmt(b[1])}…${fmt(b[4])}  Z ${fmt(b[2])}…${fmt(b[5])}` : "";
+  refreshControls();
+}
+
+const events = {
+  update_status_s: (st) => showStatus(st),
+  update_console_text_s: (text) => log(text, /^(error|alarm)/i.test(text) ? "var(--bad)" : null),
+  update_file_progress_s: (p, text) => { if (p >= 0) $("progress").value = p; if (text) $("elapsed").textContent = text; },
+  gcode_info: (path, bbox) => { files[path] = bbox; if (path === wanted) showBbox(); else showFiles(); },
+  gcode_vectorized_s: (path) => { if (path === wanted) command("select_gcode", [path]); },
+  homed_changed_s: (h) => { state.homed = h; showInfo(); },
+  firmware_changed_s: (f) => { state.firmware = f; showInfo(); },
+  get_port_list_s: (ports, bauds) => {
+    const p = $("ports"), keep = p.value;
+    p.innerHTML = ""; ports.forEach((n) => { const o = document.createElement("option"); o.textContent = n; p.appendChild(o); });
+    if (ports.includes(keep)) p.value = keep;
+    const b = $("baud"), kb = b.value || "115200";
+    b.innerHTML = ""; bauds.forEach((n) => { const o = document.createElement("option"); o.textContent = n; b.appendChild(o); });
+    b.value = bauds.map(String).includes(kb) ? kb : (bauds.includes(115200) ? "115200" : b.value);
+  },
+  open_port_s: (ok) => {
+    linkOpen = ok;
+    if (ok && role === "driver") { command("reset_status"); command("set_connected", [true]); }
+    if (!ok) log("The port could not be opened.", "var(--bad)");
+    refreshControls();
+  },
+  close_for_error_s: () => { linkOpen = false; banner("The link to the machine was closed."); refreshControls(); },
+  link_lost_s: (m) => banner(`Link lost (${m}). Reconnecting…`),
+  link_restored_s: () => banner(""),
+  // The Control tab stops the job at the end of the file and on any abort: so does the driver here.
+  stop_send_s: () => { if (role === "driver") command("stop_job"); },
+  stop_done_s: () => { log("Job ended."); refreshControls(); },
+  line_rejected_s: (error, line, number) => {
+    if (role !== "driver") { banner(`Line ${number} rejected (${error}): ${line}. The driver decides.`); return; }
+    const resume = confirm(`The machine rejected line ${number} (${error}):\n\n${line}\n\n` +
+      "OK: restart the spindle and go on WITHOUT this line.\nCancel: stop the job.");
+    command(resume ? "resume_after_rejected_line" : "stop_job");
+  },
+};
+
+function receive(text) {
+  let m; try { m = JSON.parse(text); } catch (e) { return; }
+  if (m.type === "welcome") {
+    state = m.state || {}; role = m.role; linkOpen = !!state.link_open; files = state.files || {};
+    retry = 1000; banner(""); $("link").textContent = "Connected"; showInfo(); showFiles();
+    if (state.port) { const o = document.createElement("option"); o.textContent = state.port; $("ports").replaceChildren(o); }
+    if (state.status && state.status.state) showStatus(state.status);
+    refreshControls();
+  } else if (m.type === "role") { role = m.role; if (role === "driver") command("refresh_ports"); refreshControls(); }
+  else if (m.type === "driver") { state.driver = m.present; refreshControls(); }
+  else if (m.type === "reply") {
+    const handler = replies[m.id]; delete replies[m.id];
+    if (!m.ok) log(`Refused: ${m.error}`, "var(--bad)"); else if (handler) handler(m.result);
+  } else if (m.type === "event" && events[m.name]) events[m.name](...m.args);
+}
+
+function open() {
+  const scheme = location.protocol === "https:" ? "wss://" : "ws://";
+  ws = new WebSocket(scheme + location.host + "/");
+  ws.onopen = () => send(token ? { type: "hello", token } : { type: "hello" });
+  ws.onmessage = (e) => receive(e.data);
+  ws.onclose = () => {
+    role = "observer"; $("link").textContent = "Daemon not reachable, retrying…"; refreshControls();
+    setTimeout(open, retry); retry = Math.min(retry * 2, 10000);
+  };
+}
+
+// ---- controls ---- //
+$("control").onclick = () => send({ type: role === "driver" ? "release_control" : "take_control" });
+$("refresh").onclick = () => command("refresh_ports");
+$("connect").onclick = () => {
+  if (linkOpen) { command("close_port"); command("set_connected", [false]); linkOpen = false; refreshControls(); }
+  else if ($("ports").value) command("open_port", [$("ports").value, parseInt($("baud").value, 10)]);
+};
+document.querySelectorAll("[data-jog]").forEach((b) => {
+  b.onclick = () => {
+    const step = parseFloat($("step").value), d = b.dataset.jog.split(",").map(Number);
+    machine("jog", d.map((v) => (v === 0 ? null : v * step)));
+  };
+});
+$("cancel").onclick = () => command("send_realtime", ["85"]);
+document.querySelectorAll("[data-cmd]").forEach((b) => { b.onclick = () => machine(b.dataset.cmd, [null, null, null]); });
+document.querySelectorAll("[data-wps]").forEach((b) => { b.onclick = () => machine("set_wps", JSON.parse("[" + b.dataset.wps + "]")); });
+$("goto0").onclick = () => machine("goto", [0, 0, null]);
+$("files").onchange = () => {
+  wanted = $("files").value; showBbox();
+  if (wanted && role === "driver") command("load_gcode", [wanted]);
+};
+$("pick").onclick = (e) => { e.preventDefault(); $("upload").click(); };
+$("upload").onchange = async () => {
+  const file = $("upload").files[0]; if (!file) return;
+  const id = ++nextId, text = await file.text();
+  replies[id] = (path) => { wanted = path; files[path] = files[path] || null; showFiles(); command("load_gcode", [path]); };
+  send({ type: "upload", id, name: file.name, text });
+  $("upload").value = "";
+};
+$("start").onclick = () => {
+  const name = wanted.split(/[\\/]/).pop();
+  if (confirm(`Start ${name}?\n\nCheck the work zero, the tool and the spindle before starting.`)) command("start_job", [wanted]);
+};
+$("pause").onclick = () => command("pause_resume");
+$("stop").onclick = () => command("stop_job");
+$("sendform").onsubmit = (e) => {
+  e.preventDefault();
+  const line = $("line").value.trim(); if (!line) return;
+  if (line === "?") command("send_realtime", ["3f"]); else command("send_command", [line + "\n"]);
+  log("> " + line); $("line").value = "";
+};
+refreshControls();
+open();
+</script>
+</body>
+</html>

@@ -1,9 +1,10 @@
 """The daemon side: the core of the process, served to clients over WebSocket, with a little HTTP.
 
 One TCP port serves both: a request that asks for a WebSocket upgrade is handed to ``QWebSocketServer``,
-any other is answered as HTTP (``GET /api/state``, ``GET /api/commands``). Commands come only over the
-WebSocket and only from the driver: the first client that asks for control gets it and keeps it until it
-releases it or goes; the others watch. A job keeps running when its driver goes, as it would on the desktop.
+any other is answered as HTTP: the pendant page (``GET /``), ``GET /api/state`` and ``GET /api/commands``.
+Commands come only over the WebSocket and only from the driver: the first client that asks for control
+gets it and keeps it until it releases it or goes; the others watch. A job keeps running when its driver
+goes, as it would on the desktop.
 
 Files are uploaded into one folder and the path commands only accept files from it. While no client
 drives, the daemon answers ``stop_send_s`` as the Control tab does, so a job whose driver went still ends
@@ -28,6 +29,11 @@ logger = logging.getLogger(__name__)
 MAX_REQUEST_HEAD = 8192
 MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 UPLOAD_SUFFIXES = (".gcode", ".nc", ".ngc", ".tap", ".txt")
+
+
+def _pendant_page() -> bytes:
+    with open(os.path.join(os.path.dirname(__file__), "pendant.html"), "rb") as f:
+        return f.read()
 
 
 class _Client:
@@ -136,6 +142,9 @@ class RemoteServer(QObject):
             token = auth[7:].strip()
         if method != "GET":
             self._http_answer(socket, 405, {"error": "only GET; commands go over the WebSocket"})
+        elif url.path in ("/", "/pendant"):
+            # The page holds no data and gives the token itself, from its own address (?token=...).
+            self._http_send(socket, 200, "text/html; charset=utf-8", _pendant_page())
         elif not self._authorised(token):
             self._http_answer(socket, 401, {"error": "token required"})
         elif url.path == "/api/state":
@@ -145,13 +154,16 @@ class RemoteServer(QObject):
         else:
             self._http_answer(socket, 404, {"error": f"no {url.path}"})
 
+    @classmethod
+    def _http_answer(cls, socket: QTcpSocket, code: int, body: dict) -> None:
+        cls._http_send(socket, code, "application/json", json.dumps(body).encode())
+
     @staticmethod
-    def _http_answer(socket: QTcpSocket, code: int, body: dict) -> None:
+    def _http_send(socket: QTcpSocket, code: int, content_type: str, data: bytes) -> None:
         reasons = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found", 405: "Method Not Allowed"}
-        data = json.dumps(body).encode()
         head = (
-            f"HTTP/1.1 {code} {reasons.get(code, 'Error')}\r\nContent-Type: application/json\r\n"
-            f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n"
+            f"HTTP/1.1 {code} {reasons.get(code, 'Error')}\r\nContent-Type: {content_type}\r\n"
+            f"Content-Length: {len(data)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         )
         socket.write(head.encode() + data)
         socket.disconnectFromHost()
