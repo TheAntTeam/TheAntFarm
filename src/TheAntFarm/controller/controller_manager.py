@@ -1,11 +1,11 @@
 import logging
 import os
-import re
 import time
 import traceback
 from collections import OrderedDict as Od
 from typing import Dict, List, Optional, Union
 
+from machine_link.dialects import Grbl11, MessageKind, detect_dialect
 from PySide6.QtCore import QThread, QTimer, Slot
 from shape_core import GCodeMacro, GCoder, MacroError
 
@@ -18,22 +18,20 @@ logger = logging.getLogger(__name__)
 
 
 class ControllerWorker(ControllerSignals):
-    REMOTE_RX_BUFFER_MAX_SIZE = 128
-    SPINDLE_STOP_TOGGLE = b"\x9e"
+    # The real-time bytes and limits are the same in GRBL 1.1 and FluidNC.
+    REMOTE_RX_BUFFER_MAX_SIZE = Grbl11.RX_BUFFER_SIZE
+    SPINDLE_STOP_TOGGLE = Grbl11.SPINDLE_STOP_TOGGLE
     OVERRIDE_MIN = 10
     OVERRIDE_MAX = 200
-    OVERRIDE_STEPS = {
-        "feed": {0: b"\x90", 10: b"\x91", -10: b"\x92", 1: b"\x93", -1: b"\x94"},
-        "spindle": {0: b"\x99", 10: b"\x9a", -10: b"\x9b", 1: b"\x9c", -1: b"\x9d"},
-    }
+    OVERRIDE_STEPS = Grbl11.OVERRIDE_STEPS
     OVERRIDE_REPORT_KEYS = {"feed": "OvFeed", "spindle": "OvSpindle"}
-    RAPID_OVERRIDES = {100: b"\x95", 50: b"\x96", 25: b"\x97"}
-    FEED_HOLD = b"!"
-    SOFT_RESET = b"\x18"
+    RAPID_OVERRIDES = Grbl11.RAPID_OVERRIDES
+    FEED_HOLD = Grbl11.FEED_HOLD
+    SOFT_RESET = Grbl11.SOFT_RESET
     MOVING_STATES = ("run", "jog", "hold:1")
     STOP_RESET_TIMEOUT_MS = 5000
-    HOMING_COMMAND = "$H"
-    ALARMS_KEEPING_POSITION = ("4", "5")
+    HOMING_COMMAND = Grbl11.HOMING_COMMAND
+    ALARMS_KEEPING_POSITION = Grbl11.ALARMS_KEEPING_POSITION
 
     def __init__(self, serial_rx_queue, serial_tx_queue, settings):
         super(ControllerWorker, self).__init__()
@@ -47,6 +45,8 @@ class ControllerWorker(ControllerSignals):
         self.view_controller = ViewController(self.settings)
         self.control_controller = ControlController(self.settings)
         self.align_controller = AlignController(self.settings)
+        self.dialect = Grbl11()
+        self.control_controller.set_dialect(self.dialect)
 
         self.poll_timer = None
         self.camera_timer = None
@@ -124,6 +124,7 @@ class ControllerWorker(ControllerSignals):
             self._clear_rejected_line()
             self.override_targets.clear()
             self.logged_state = ""
+            self._use_dialect(Grbl11)
             if self.reset_pending:
                 self._finish_stop(send_reset=False)
 
@@ -200,7 +201,7 @@ class ControllerWorker(ControllerSignals):
         self.serial_tx_available_s.emit()
 
     def on_poll_timeout(self):
-        status_poll = b"?"
+        status_poll = self.dialect.STATUS_QUERY
         if not self.dro_status_updated:
             self.serial_send_s.emit(status_poll)
             # self.send_to_tx_queue(status_poll)
@@ -210,67 +211,95 @@ class ControllerWorker(ControllerSignals):
 
     @Slot()
     def parse_rx_queue(self):
+        """Handle the next line received, by kind (see ``machine_link.dialects.MessageKind``)."""
         if not self.serialRxQueue.empty():
             try:
                 element = self.serialRxQueue.get(block=False)
                 if element:
-                    # logger.debug("Element received: " + str(element))
-                    if re.match(r"^<.*>\s*$\s", element):
-                        self.update_status_s.emit(self.control_controller.parse_bracket_angle(element))
-                        self._log_state_change()
-                        self._track_homing_state()
-                        if "|Ov:" in element:
-                            self._step_overrides()
-                        # This variable should be set to true the first time an ack is received.
-                        if not self.dro_status_updated:
-                            self.dro_status_updated = True
-                        self.check_eof_and_idle()
-                        self._prompt_when_held()
-                        self._reset_when_stopped()
-                    elif re.match(r"^\[.*\]\s*$\s", element):
-                        self.control_controller.parse_bracket_square(element)
-                        [ack_prb_flag, ack_abl_flag, send_next, other_cmd_flag] = (
-                            self.control_controller.process_probe_and_abl()
-                        )
-                        if ack_prb_flag:
-                            self.touched_probe_s.emit()
-                            self.ack_probe()
-                        if ack_abl_flag:
-                            self.ack_auto_bed_levelling()
-                        if send_next:
-                            self.send_next_abl()
-                        if other_cmd_flag:
-                            if element:
-                                self.update_console_text_s.emit(element)
-                                logger.debug(element)
-                    elif re.match(r"ok\s*$\s", element):
-                        logger.debug("buffered size: " + str(self.buffered_size))
-                        self.update_console_text_s.emit(element)
-                        if self.homing_requested:
-                            self._set_homed()
-                        if self.sending_file and self.cmds_to_ack > 0 and not self.rejected_line_pending:
-                            self._ack_line_and_send_next()
-                    elif re.match(r"alarm:", element, re.IGNORECASE):
-                        self.update_console_text_s.emit(element)
-                        logger.error(element)
-                        self._forget_homing_on_alarm(element)
-                        if self.sending_file or self.eof_wait_for_idle:
-                            self.abort_stream(f"Machine alarm ({element.strip()})")
-                    elif "error" in element.lower():
-                        self.update_console_text_s.emit(element)
-                        logger.error(element)
-                        logger.debug(self.buffered_size)
-                        logger.debug(self.sent_lines)
-                        logger.debug(self.ack_lines)
-                        if self.sending_file and self.cmds_to_ack > 0 and not self.rejected_line_pending:
-                            self._handle_rejected_line(element.strip())
-                    else:
-                        self.update_console_text_s.emit(element)
-                        logger.debug(element)
+                    self._rx_handlers[self.dialect.classify(element)](self, element)
             except BlockingIOError as e:
                 logger.error(e, exc_info=True)
             except Exception:
                 logger.error("Uncaught exception: %s", traceback.format_exc())
+
+    def _on_status_report(self, element: str) -> None:
+        self.update_status_s.emit(self.control_controller.parse_bracket_angle(element))
+        self._log_state_change()
+        self._track_homing_state()
+        if "|Ov:" in element:
+            self._step_overrides()
+        # This variable should be set to true the first time an ack is received.
+        if not self.dro_status_updated:
+            self.dro_status_updated = True
+        self.check_eof_and_idle()
+        self._prompt_when_held()
+        self._reset_when_stopped()
+
+    def _on_report(self, element: str) -> None:
+        self._recognise_firmware(element)
+        self.control_controller.parse_bracket_square(element)
+        [ack_prb_flag, ack_abl_flag, send_next, other_cmd_flag] = self.control_controller.process_probe_and_abl()
+        if ack_prb_flag:
+            self.touched_probe_s.emit()
+            self.ack_probe()
+        if ack_abl_flag:
+            self.ack_auto_bed_levelling()
+        if send_next:
+            self.send_next_abl()
+        if other_cmd_flag:
+            self.update_console_text_s.emit(element)
+            logger.debug(element)
+
+    def _on_ok(self, element: str) -> None:
+        logger.debug("buffered size: " + str(self.buffered_size))
+        self.update_console_text_s.emit(element)
+        if self.homing_requested:
+            self._set_homed()
+        if self.sending_file and self.cmds_to_ack > 0 and not self.rejected_line_pending:
+            self._ack_line_and_send_next()
+
+    def _on_alarm(self, element: str) -> None:
+        self.update_console_text_s.emit(element)
+        logger.error(element)
+        self._forget_homing_on_alarm(element)
+        if self.sending_file or self.eof_wait_for_idle:
+            self.abort_stream(f"Machine alarm ({element.strip()})")
+
+    def _on_error(self, element: str) -> None:
+        self.update_console_text_s.emit(element)
+        logger.error(element)
+        logger.debug(self.buffered_size)
+        logger.debug(self.sent_lines)
+        logger.debug(self.ack_lines)
+        if self.sending_file and self.cmds_to_ack > 0 and not self.rejected_line_pending:
+            self._handle_rejected_line(element.strip())
+
+    def _on_other_line(self, element: str) -> None:
+        self._recognise_firmware(element)
+        self.update_console_text_s.emit(element)
+        logger.debug(element)
+
+    _rx_handlers = {
+        MessageKind.STATUS: _on_status_report,
+        MessageKind.REPORT: _on_report,
+        MessageKind.OK: _on_ok,
+        MessageKind.ALARM: _on_alarm,
+        MessageKind.ERROR: _on_error,
+        MessageKind.OTHER: _on_other_line,
+    }
+
+    def _recognise_firmware(self, line: str) -> None:
+        """Switch to the dialect that a welcome banner or a version report names."""
+        dialect = detect_dialect(line)
+        if dialect is not None:
+            self._use_dialect(dialect)
+            self.dialect_changed_s.emit(dialect.name)
+
+    def _use_dialect(self, dialect) -> None:
+        if type(self.dialect) is not dialect:
+            logger.info(f"Machine firmware: {dialect.name}")
+            self.dialect = dialect()
+            self.control_controller.set_dialect(self.dialect)
 
     def _ack_line_and_send_next(self) -> None:
         """Close the line in flight and send the next one of the job."""

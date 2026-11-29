@@ -452,6 +452,44 @@ class TestAppSettingsHandler:
         assert new_settings.grbl_simulator_enabled is (enabled != "maybe")
         assert new_settings.grbl_simulator_speed == new_settings.GRBL_SIMULATOR_SPEED_DEFAULT
 
+    @pytest.mark.parametrize(
+        "backend, hosts, expected_backend, expected_hosts",
+        [
+            ("pyserial", "fluidnc.local, 10.0.0.2:2323,", "pyserial", ["fluidnc.local", "10.0.0.2:2323"]),
+            (" QT ", "", "qt", []),
+            ("usb-magic", " , ", "qt", []),
+        ],
+    )
+    def test_link_settings(self, app_settings_handler, tmp_path, backend, hosts, expected_backend, expected_hosts):
+        import configparser
+
+        config_dir = tmp_path / "test_link" / "configurations"
+        config_dir.mkdir(parents=True)
+        config = configparser.ConfigParser()
+        config["GENERAL"] = {"serial_backend": backend, "network_hosts": hosts}
+        with open(str(config_dir / "app_config.ini"), "w") as f:
+            config.write(f)
+
+        new_settings = AppSettingsHandler(str(config_dir), app_settings_handler.main_win)
+        new_settings.read_all_app_settings()
+
+        assert new_settings.serial_backend == expected_backend
+        assert new_settings.network_hosts == expected_hosts
+
+    def test_link_settings_are_written_back(self, app_settings_handler, tmp_path):
+        config_dir = tmp_path / "test_link_write" / "configurations"
+        config_dir.mkdir(parents=True)
+        app_settings_handler.app_config_path = str(config_dir / "app_config.ini")
+        app_settings_handler.serial_backend = "pyserial"
+        app_settings_handler.network_hosts = ["a.local", "b.local:2323"]
+        app_settings_handler.write_all_app_settings()
+
+        new_settings = AppSettingsHandler(str(config_dir), app_settings_handler.main_win)
+        new_settings.read_all_app_settings()
+
+        assert new_settings.serial_backend == "pyserial"
+        assert new_settings.network_hosts == ["a.local", "b.local:2323"]
+
     def test_choose_version_both_invalid(self):
         """Test choose_version when both version strings are invalid"""
         result = AppSettingsHandler.choose_version("invalid", "bad_version")

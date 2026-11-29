@@ -1,454 +1,450 @@
+"""SerialWorker: picks a transport for the address, splits what arrives into lines, writes what the controller sends."""
+
 from queue import Queue
 
 import pytest
-from PySide6.QtCore import QMetaObject, QObject, Qt, QThread, Signal, qInstallMessageHandler
-from PySide6.QtSerialPort import QSerialPort
+from PySide6.QtCore import QObject
 
 from TheAntFarm.grbl_simulator import SIMULATOR_PORT_NAME
+from TheAntFarm.machine_link.transports import Transport
 from TheAntFarm.serial_manager import SerialWorker
 
 
-class TestSerialManager:
-    @pytest.fixture
-    def serial_manager(self, mock_serial_port, qapp):
-        rx_queue = Queue()
-        tx_queue = Queue()
-        worker = SerialWorker(rx_queue, tx_queue)
-        worker.serial_port = mock_serial_port
-        return worker
+class FakeTransport(Transport):
+    """A transport that records what it is asked to do."""
 
-    def test_connect(self, serial_manager, qtbot):
-        """Test connecting to serial port"""
-        # Set up signal spy
-        with qtbot.waitSignal(serial_manager.open_port_s, timeout=1000) as blocker:
-            serial_manager.open_port("COM1", 115200)
+    def __init__(self, kind: str, parent: QObject = None) -> None:
+        super().__init__(parent)
+        self.kind = kind
+        self.opened_with = None
+        self.open_result = True
+        self.open_error = None
+        self._open = False
+        self.written = []
+        self.closed = 0
+        self.speed = 1.0
 
-        # Verify results
+    def open(self, address, baud_rate):
+        if self.open_error:
+            raise self.open_error
+        self.address = address
+        self.opened_with = (address, baud_rate)
+        self._open = self.open_result
+        return self.open_result
+
+    def close(self):
+        self.closed += 1
+        self._open = False
+
+    def is_open(self):
+        return self._open
+
+    def write(self, data, timeout_ms):
+        if isinstance(self.written, Exception):
+            raise self.written
+        self.written.append(data)
+        return True
+
+    def error_string(self):
+        return "Permission denied"
+
+
+class Factory:
+    def __init__(self):
+        self.made = []
+
+    def __call__(self, kind, parent, serial_backend):
+        transport = FakeTransport(kind, parent)
+        transport.serial_backend = serial_backend
+        self.made.append(transport)
+        return transport
+
+
+@pytest.fixture
+def factory():
+    return Factory()
+
+
+@pytest.fixture
+def worker(qapp, factory):
+    return SerialWorker(Queue(), Queue(), transport_factory=factory)
+
+
+@pytest.fixture
+def open_worker(worker, qtbot):
+    with qtbot.waitSignal(worker.open_port_s, timeout=1000):
+        worker.open_port("COM1", 115200)
+    return worker
+
+
+def a_real_port(mocker, name="COM3"):
+    real = mocker.Mock()
+    real.portName.return_value = name
+    real.hasVendorIdentifier.return_value = True
+    real.standardBaudRates.return_value = [9600, 115200]
+    mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[real])
+
+
+def _failing(kind, parent, error):
+    transport = FakeTransport(kind, parent)
+    transport.open_error = error
+    return transport
+
+
+def _refusing(kind, parent):
+    transport = FakeTransport(kind, parent)
+    transport.open_result = False
+    return transport
+
+
+class TestOpenAndClose:
+    def test_a_serial_port_is_opened_with_its_baud_rate(self, worker, factory, qtbot):
+        with qtbot.waitSignal(worker.open_port_s, timeout=1000) as blocker:
+            worker.open_port("COM1", 115200)
+
         assert blocker.args == [True]
-        serial_manager.serial_port.setBaudRate.assert_called_once_with(115200)
-        serial_manager.serial_port.setPortName.assert_called_once_with("COM1")
+        assert [t.kind for t in factory.made] == ["serial"]
+        assert factory.made[0].opened_with == ("COM1", 115200)
 
-    def test_disconnect(self, serial_manager):
-        """Test disconnecting from serial port"""
-        # Setup mock port name
-        serial_manager.serial_port.portName.return_value = "COM1"
+    def test_close(self, open_worker, factory):
+        open_worker.close_port()
 
-        # Test disconnection
-        serial_manager.close_port()
-        serial_manager.serial_port.close.assert_called_once()
+        assert factory.made[0].closed == 1
 
-    def test_send_command(self, serial_manager, mocker):
-        """Test sending G-code command"""
-        # Mock write method
-        serial_manager.serial_port.write = mocker.Mock()
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
+    def test_close_without_a_port_does_nothing(self, worker):
+        worker.close_port()
 
-        # Test command sending
-        test_command = "G0 X0 Y0"
-        serial_manager.send(test_command)
-        serial_manager.serial_port.write.assert_called_once_with(test_command.encode())
+    def test_the_serial_transport_is_reused(self, open_worker, factory):
+        open_worker.close_port()
+        open_worker.open_port("COM2", 9600)
 
-    def test_receive_response(self, serial_manager, mocker):
-        """Test receiving response from machine"""
-        # Mock readAll method
-        mock_data = mocker.Mock()
-        mock_data.data = mocker.Mock(return_value=b"ok\n")
-        serial_manager.serial_port.readAll = mocker.Mock(return_value=mock_data)
+        assert len(factory.made) == 1
+        assert factory.made[0].opened_with == ("COM2", 9600)
 
-        # Test receiving data
-        serial_manager.receive()
-        assert serial_manager.residual_string == ""  # Should be cleared after processing
+    def test_no_port_selected(self, worker, qtbot):
+        with qtbot.waitSignal(worker.open_port_s, timeout=1000) as blocker:
+            worker.open_port("", 115200)
 
-    def test_connection_error_below_warning_threshold(self, serial_manager, qtbot, caplog):
-        """Test error handling below warning threshold - error should not be logged"""
-        error_string = "Test Error Message"
-        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
-        serial_manager.serial_port.errorString.return_value = error_string
+        assert blocker.args == [False]
 
-        # Trigger error once (below warning threshold of 3)
-        serial_manager.serial_error_manager()
+    def test_a_port_in_use(self, worker, qtbot):
+        worker._transport_factory = lambda kind, parent, backend: _failing(kind, parent, IOError("in use"))
+        with qtbot.waitSignal(worker.open_port_s, timeout=1000) as blocker:
+            worker.open_port("COM1", 115200)
 
-        # Should not emit console update signal or log at error level yet
-        assert serial_manager._consecutive_errors == 1
-        # Should not log the error yet (below threshold)
-        assert "Serial error:" not in caplog.text
+        assert blocker.args == [False]
 
-    def test_connection_error_at_warning_threshold(self, serial_manager, qtbot, caplog):
-        """Test error handling at warning threshold - should log warning"""
-        error_string = "Test Error Message"
-        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
-        serial_manager.serial_port.errorString.return_value = error_string
+    def test_a_port_that_does_not_open(self, worker, qtbot):
+        messages = []
+        worker.update_console_text_s.connect(messages.append)
+        worker._transport_factory = lambda kind, parent, backend: _refusing(kind, parent)
 
-        # Simulate reaching warning threshold (3 errors)
-        with qtbot.waitSignal(serial_manager.update_console_text_s, timeout=1000) as blocker:
-            for _ in range(3):
-                serial_manager.serial_error_manager()
+        with qtbot.waitSignal(worker.open_port_s, timeout=1000) as blocker:
+            worker.open_port("COM1", 115200)
 
-        # Should have logged warning and emitted console signal
-        assert serial_manager._consecutive_errors == 3
-        assert "Serial error:" in caplog.text or "Warning:" in blocker.args[0]
+        assert blocker.args == [False]
+        assert messages[-1] == "COM port could not be opened.Permission denied"
 
-    def test_connection_error_at_critical_threshold(self, serial_manager, qtbot, caplog):
-        """Test error handling at critical threshold - should close port"""
-        error_string = "Test Error Message"
-        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
-        serial_manager.serial_port.errorString.return_value = error_string
 
-        # Simulate reaching critical threshold (10 errors)
-        with qtbot.waitSignal(serial_manager.close_for_error_s, timeout=1000):
-            for _ in range(10):
-                serial_manager.serial_error_manager()
+class TestTransportChoice:
+    def test_a_network_address_opens_a_tcp_transport(self, worker, factory):
+        worker.open_port("tcp://fluidnc.local:23", 115200)
 
-        # Should have logged critical error and emitted close signal
-        assert serial_manager._consecutive_errors == 10
-        assert "Critical error:" in caplog.text
+        assert factory.made[-1].kind == "tcp"
+        assert factory.made[-1].opened_with == ("tcp://fluidnc.local:23", 115200)
 
-    def test_error_type_change_resets_counter(self, serial_manager):
-        """Test that changing error type resets the consecutive error counter"""
-        # Simulate first error type
-        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
-        serial_manager.serial_port.errorString.return_value = "Resource Error"
-        serial_manager.serial_error_manager()
-        serial_manager.serial_error_manager()
+    def test_every_network_connection_gets_a_new_socket(self, worker, factory):
+        worker.open_port("tcp://a.local", 115200)
+        worker.close_port()
+        worker.open_port("tcp://a.local", 115200)
 
-        assert serial_manager._consecutive_errors == 2
-        assert serial_manager._last_error_type == QSerialPort.ResourceError
+        assert [t.kind for t in factory.made] == ["tcp", "tcp"]
 
-        # Change to different error type
-        serial_manager.serial_port.error.return_value = QSerialPort.TimeoutError
-        serial_manager.serial_port.errorString.return_value = "Timeout Error"
-        serial_manager.serial_error_manager()
+    def test_the_serial_backend_reaches_the_factory(self, worker, factory):
+        worker.set_link_options("pyserial", [])
+        worker.open_port("COM1", 115200)
 
-        # Counter should be reset to 1 (for the new error type)
-        assert serial_manager._consecutive_errors == 1
-        assert serial_manager._last_error_type == QSerialPort.TimeoutError
+        assert factory.made[-1].serial_backend == "pyserial"
 
-    def test_no_error_resets_counters(self, serial_manager):
-        """Test that no error state resets the error counters"""
-        # Simulate some errors
-        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
-        serial_manager.serial_port.errorString.return_value = "Resource Error"
-        serial_manager.serial_error_manager()
-        serial_manager.serial_error_manager()
+    def test_a_new_backend_replaces_a_closed_serial_transport(self, open_worker, factory):
+        open_worker.close_port()
+        open_worker.set_link_options("pyserial", [])
+        open_worker.open_port("COM1", 115200)
 
-        assert serial_manager._consecutive_errors == 2
+        assert len(factory.made) == 2
+        assert factory.made[-1].serial_backend == "pyserial"
 
-        # Now simulate no error
-        serial_manager.serial_port.error.return_value = QSerialPort.NoError
-        serial_manager.serial_error_manager()
+    def test_an_unknown_backend_falls_back_to_qt(self, worker):
+        worker.set_link_options("usb-magic", [])
 
-        # Counters should be reset
-        assert serial_manager._consecutive_errors == 0
-        assert serial_manager._last_error_type is None
+        assert worker.serial_backend == "qt"
 
-    def test_reset_error_count_method(self, serial_manager):
-        """Test the reset_error_count method"""
-        # Simulate some errors
-        serial_manager._consecutive_errors = 5
-        serial_manager._last_error_type = QSerialPort.ResourceError
 
-        # Call reset method
-        serial_manager.reset_error_count()
+class TestPortList:
+    def test_serial_ports_then_network_addresses(self, worker, mocker, qtbot):
+        a_real_port(mocker)
+        worker.set_link_options("qt", ["fluidnc.local", " ", "tcp://10.0.0.2:2323"])
 
-        # Should be reset
-        assert serial_manager._consecutive_errors == 0
-        assert serial_manager._last_error_type is None
+        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
+            worker.get_port_list()
 
-    def test_close_port_resets_error_count(self, serial_manager):
-        """Test that closing port resets error count"""
-        # Simulate some errors
-        serial_manager._consecutive_errors = 5
-        serial_manager._last_error_type = QSerialPort.ResourceError
-        serial_manager.serial_port.portName.return_value = "COM1"
+        assert blocker.args == [["COM3", "tcp://fluidnc.local", "tcp://10.0.0.2:2323"], [9600, 115200]]
 
-        # Close port
-        serial_manager.close_port()
-
-        # Error count should be reset
-        assert serial_manager._consecutive_errors == 0
-        assert serial_manager._last_error_type is None
-        serial_manager.serial_port.close.assert_called_once()
-
-    def test_get_port_list(self, serial_manager, mocker, qtbot):
-        """Test getting available ports list"""
-        # Mock QSerialPortInfo
-        mock_port = mocker.Mock()
-        mock_port.portName.return_value = "COM1"
-        mock_port.description.return_value = "Test Port"
-        mock_port.hasVendorIdentifier.return_value = True
-        mock_port.standardBaudRates.return_value = [9600, 115200]
-
-        # Mock the availablePorts method
-        mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[mock_port])
-
-        # Set up signal spy
-        with qtbot.waitSignal(serial_manager.get_port_list_s, timeout=1000) as blocker:
-            serial_manager.get_port_list()
-
-        # Verify port list
-        assert blocker.args == [["COM1"], [9600, 115200]]
-
-    @pytest.mark.parametrize(
-        "platform,port_name,expected",
-        [
-            ("linux", "ttyS0", False),
-            ("linux", "ttyUSB0", True),
-            ("linux", "ttyACM0", True),
-            ("linux", "ttyAMA0", True),
-            ("darwin", "cu.usbmodem101", True),
-            ("darwin", "cu.Bluetooth", False),
-            ("darwin", "tty.Bluetooth", False),
-            ("darwin", "tty.usbserial-1234", True),
-            ("win32", "COM1", True),
-            ("win32", "COM3", True),
-        ],
-    )
-    def test_get_port_list_filtering(self, serial_manager, mocker, qtbot, platform, port_name, expected):
-        """Test filtering behavior on different platforms"""
-        mock_port = mocker.Mock()
-        mock_port.portName.return_value = port_name
-        mock_port.hasVendorIdentifier.return_value = False
-        mock_port.standardBaudRates.return_value = [9600, 115200]
-
-        mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[mock_port])
-        mocker.patch("serial_manager.sys.platform", platform)
-
-        with qtbot.waitSignal(serial_manager.get_port_list_s, timeout=1000) as blocker:
-            serial_manager.get_port_list()
-
-        if expected:
-            assert blocker.args[0] == [port_name]
-        else:
-            assert blocker.args[0] == []
-
-    def test_get_port_list_vid_takes_priority(self, serial_manager, mocker, qtbot):
-        """Verify VID/PID check takes priority over platform name filter"""
-        mock_port = mocker.Mock()
-        mock_port.portName.return_value = "ttyS0"
-        mock_port.hasVendorIdentifier.return_value = True  # Has VID even though name is ttyS0
-        mock_port.standardBaudRates.return_value = [9600, 115200]
-
-        mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[mock_port])
-        mocker.patch("serial_manager.sys.platform", "linux")
-
-        with qtbot.waitSignal(serial_manager.get_port_list_s, timeout=1000) as blocker:
-            serial_manager.get_port_list()
-
-        # Should be included because it has vendor ID
-        assert blocker.args[0] == ["ttyS0"]
-
-    def test_get_port_list_without_any_port(self, serial_manager, mocker, qtbot):
+    def test_without_any_port(self, worker, mocker, qtbot):
         """With no port at all the empty list is still sent, so the UI does not keep a stale port."""
         mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[])
 
-        with qtbot.waitSignal(serial_manager.get_port_list_s, timeout=1000) as blocker:
-            serial_manager.get_port_list()
+        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
+            worker.get_port_list()
 
         assert blocker.args[0] == []
         assert 115200 in blocker.args[1]
 
-    def test_queue_handling(self, serial_manager):
-        """Test queue operations"""
-        # Put test command in TX queue
-        test_command = "G0 X10 Y10"
-        serial_manager.serialTxQueue.put(test_command)
+    def test_pyserial_lists_its_own_ports(self, worker, mocker, qtbot):
+        port = mocker.Mock(device="/dev/ttyUSB0", vid=0x10C4)
+        mocker.patch("serial.tools.list_ports.comports", return_value=[port])
+        worker.set_link_options("pyserial", [])
 
-        # Process queue
-        serial_manager.send_from_queue()
+        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
+            worker.get_port_list()
 
-        # Verify command was sent
-        serial_manager.serial_port.write.assert_called_once_with(test_command.encode())
-        assert serial_manager.count_queue_sent == 1
-
-    def test_open_port_no_port_selected(self, serial_manager, qtbot):
-        """Test open_port when no port is selected"""
-        serial_manager.serial_port.portName.return_value = ""
-
-        with qtbot.waitSignal(serial_manager.open_port_s, timeout=1000) as blocker:
-            serial_manager.open_port("", 115200)
-
-        assert blocker.args == [False]
-
-    def test_open_port_io_error(self, serial_manager, qtbot, mocker):
-        """Test open_port when IOError occurs (port already in use)"""
-        serial_manager.serial_port.open = mocker.Mock(side_effect=IOError("Port in use"))
-
-        with qtbot.waitSignal(serial_manager.open_port_s, timeout=1000) as blocker:
-            serial_manager.open_port("COM1", 115200)
-
-        assert blocker.args == [False]
-
-    def test_open_port_fails_to_open(self, serial_manager, qtbot, mocker):
-        """Test open_port when port fails to open (open returns False)"""
-        serial_manager.serial_port.open = mocker.Mock(return_value=False)
-        serial_manager.serial_port.errorString = mocker.Mock(return_value="Permission denied")
-
-        with qtbot.waitSignal(serial_manager.open_port_s, timeout=1000) as blocker:
-            serial_manager.open_port("COM1", 115200)
-
-        assert blocker.args == [False]
-
-    def test_receive_unicode_decode_error(self, serial_manager, mocker):
-        """Test receive when UnicodeDecodeError occurs"""
-        mock_data = mocker.Mock()
-        mock_data.data = mocker.Mock(return_value=b"\xff\xfe invalid")
-        serial_manager.serial_port.readAll = mocker.Mock(return_value=mock_data)
-        serial_manager.serial_port.canReadLine = mocker.Mock(return_value=True)
-
-        serial_manager.receive()
-
-        assert serial_manager.residual_string == ""
-
-    def test_receive_partial_line(self, serial_manager, mocker):
-        """Test receive with partial line (no newline)"""
-        mock_data = mocker.Mock()
-        mock_data.data = mocker.Mock(return_value=b"partial data")
-        serial_manager.serial_port.readAll = mocker.Mock(return_value=mock_data)
-        serial_manager.serial_port.canReadLine = mocker.Mock(return_value=True)
-
-        serial_manager.receive()
-
-        assert serial_manager.residual_string == "partial data"
-
-    def test_send_bytes_data(self, serial_manager, mocker):
-        """Test send with bytes data"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock()
-        serial_manager.serial_port.waitForBytesWritten = mocker.Mock(return_value=True)
-
-        test_data = b"G0 X0 Y0"
-        serial_manager.send(test_data)
-
-        serial_manager.serial_port.write.assert_called_once_with(test_data)
-
-    def test_send_int_data(self, serial_manager, mocker):
-        """Test send with int data (should do nothing)"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock()
-
-        test_data = 123
-        serial_manager.send(test_data)
-
-        serial_manager.serial_port.write.assert_not_called()
-
-    def test_send_port_not_open(self, serial_manager, mocker):
-        """Test send when port is not open"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=False)
-        serial_manager.serial_port.write = mocker.Mock()
-
-        serial_manager.send("G0 X0")
-
-        serial_manager.serial_port.write.assert_not_called()
-
-    def test_send_exception_handling(self, serial_manager, mocker):
-        """Test send exception handling"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock(side_effect=AttributeError("Port closed"))
-
-        serial_manager.send("G0 X0")
-
-    def test_send_generic_exception(self, serial_manager, mocker):
-        """Test send generic exception handling"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock(side_effect=Exception("Unknown error"))
-
-        serial_manager.send("G0 X0")
-
-    def test_send_from_queue_bytes_data(self, serial_manager, mocker):
-        """Test send_from_queue with bytes data"""
-        serial_manager.serial_port.write = mocker.Mock()
-        serial_manager.serial_port.waitForBytesWritten = mocker.Mock(return_value=True)
-
-        test_data = b"G0 X0 Y0"
-        serial_manager.serialTxQueue.put(test_data)
-
-        serial_manager.send_from_queue()
-
-        serial_manager.serial_port.write.assert_called_once_with(test_data)
-
-    def test_send_from_queue_int_data(self, serial_manager, mocker):
-        """Test send_from_queue with int data (should do nothing)"""
-        serial_manager.serial_port.write = mocker.Mock()
-
-        test_data = 456
-        serial_manager.serialTxQueue.put(test_data)
-
-        serial_manager.send_from_queue()
-
-        serial_manager.serial_port.write.assert_not_called()
-
-    def test_send_from_queue_port_not_open(self, serial_manager, mocker):
-        """Test send_from_queue when port is not open"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=False)
-        serial_manager.serial_port.write = mocker.Mock()
-
-        serial_manager.serialTxQueue.put("G0 X0")
-
-        serial_manager.send_from_queue()
-
-        serial_manager.serial_port.write.assert_not_called()
-
-    def test_send_from_queue_exception(self, serial_manager, mocker):
-        """Test send_from_queue exception handling"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock(side_effect=Exception("Write error"))
-        serial_manager.serial_port.flush = mocker.Mock()
-
-        serial_manager.serialTxQueue.put("G0 X0")
-
-        serial_manager.send_from_queue()
-
-    def test_send_from_queue_generic_exception(self, serial_manager, mocker):
-        """Test send_from_queue generic exception handling"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock(side_effect=Exception("Unknown"))
-        serial_manager.serial_port.flush = mocker.Mock()
-
-        serial_manager.serialTxQueue.put("G0 X0")
-
-        serial_manager.send_from_queue()
-
-    def test_send_from_queue_attribute_error(self, serial_manager, mocker):
-        """Test send_from_queue AttributeError handling"""
-        serial_manager.serial_port.isOpen = mocker.Mock(return_value=True)
-        serial_manager.serial_port.write = mocker.Mock(side_effect=AttributeError("No attribute"))
-        serial_manager.serial_port.flush = mocker.Mock()
-
-        serial_manager.serialTxQueue.put("G0 X0")
-
-        serial_manager.send_from_queue()
+        assert blocker.args[0] == ["ttyUSB0"]
 
 
-class _Opener(QObject):
-    open_s = Signal(str, int)
+class TestReceive:
+    def test_complete_lines_reach_the_queue(self, worker, qtbot):
+        with qtbot.waitSignals([worker.rx_queue_not_empty_s] * 2, timeout=1000):
+            worker.receive(b"ok\r\n<Idle|MPos:0.000,0.000,0.000>\r\n")
+
+        received = [worker.serialRxQueue.get(), worker.serialRxQueue.get()]
+        assert received == ["ok\r\n", "<Idle|MPos:0.000,0.000,0.000>\r\n"]
+        assert worker.residual == b""
+
+    def test_a_partial_line_waits_for_the_rest(self, worker):
+        worker.receive(b"partial da")
+        assert worker.serialRxQueue.empty()
+
+        worker.receive(b"ta\nnext")
+
+        assert worker.serialRxQueue.get() == "partial data\n"
+        assert worker.residual == b"next"
+
+    def test_a_character_split_between_two_reads(self, worker):
+        text = "[MSG:Température]\n".encode()
+        cut = text.index("é".encode()) + 1
+
+        worker.receive(text[:cut])
+        worker.receive(text[cut:])
+
+        assert worker.serialRxQueue.get() == "[MSG:Température]\n"
+
+    def test_an_undecodable_line_is_dropped_alone(self, worker):
+        worker.receive(b"\xff\xfe invalid\nok\n")
+
+        assert worker.serialRxQueue.get() == "ok\n"
+        assert worker.serialRxQueue.empty()
+
+    def test_opening_forgets_the_rest_of_the_last_connection(self, worker):
+        worker.receive(b"half a li")
+        worker.open_port("COM1", 115200)
+        worker.receive(b"ok\n")
+
+        assert worker.serialRxQueue.get() == "ok\n"
 
 
-class TestCloseFromTheGuiThread:
-    """The app closes the port of the serial thread while it shuts down."""
+class TestSend:
+    def test_text_is_encoded(self, open_worker, factory):
+        open_worker.send("G0 X0 Y0")
+
+        assert factory.made[0].written == [b"G0 X0 Y0"]
+
+    def test_bytes_are_sent_as_they_are(self, open_worker, factory):
+        open_worker.send(b"\x18")
+
+        assert factory.made[0].written == [b"\x18"]
+
+    def test_int_data_is_ignored(self, open_worker, factory):
+        open_worker.send(123)
+
+        assert factory.made[0].written == []
+
+    def test_nothing_is_sent_on_a_closed_port(self, open_worker, factory):
+        open_worker.close_port()
+        open_worker.send("G0 X0")
+        open_worker.serialTxQueue.put("G0 X0")
+        open_worker.send_from_queue()
+
+        assert factory.made[0].written == []
+
+    def test_nothing_is_sent_without_a_port(self, worker):
+        worker.send("G0 X0")
+
+    def test_the_queue(self, open_worker, factory):
+        open_worker.serialTxQueue.put("G0 X10 Y10")
+        open_worker.serialTxQueue.put(b"G1 X1")
+        open_worker.serialTxQueue.put(456)
+
+        for _ in range(3):
+            open_worker.send_from_queue()
+
+        assert factory.made[0].written == [b"G0 X10 Y10", b"G1 X1"]
+        assert open_worker.count_queue_sent == 3
+
+    @pytest.mark.parametrize("error", [AttributeError("Port closed"), Exception("Unknown error")])
+    def test_a_write_error_is_logged(self, open_worker, factory, error, caplog):
+        factory.made[0].written = error
+
+        open_worker.send("G0 X0")
+        open_worker.serialTxQueue.put("G0 X0")
+        open_worker.send_from_queue()
+
+        assert str(error) in caplog.text
+
+
+class TestErrors:
+    def _errors(self, worker, count, kind="ResourceError"):
+        for _ in range(count):
+            worker.serial_error_manager(kind, "Test Error Message")
+
+    def test_below_the_warning_threshold(self, worker, caplog):
+        self._errors(worker, 1)
+
+        assert worker._consecutive_errors == 1
+        assert "Serial error:" not in caplog.text
+
+    def test_at_the_warning_threshold(self, worker, qtbot):
+        with qtbot.waitSignal(worker.update_console_text_s, timeout=1000) as blocker:
+            self._errors(worker, 3)
+
+        assert worker._consecutive_errors == 3
+        assert blocker.args == ["Warning: Test Error Message"]
+
+    def test_at_the_critical_threshold(self, worker, qtbot, caplog):
+        with qtbot.waitSignal(worker.close_for_error_s, timeout=1000):
+            self._errors(worker, 10)
+
+        assert "Critical error:" in caplog.text
+
+    def test_a_new_kind_restarts_the_count(self, worker):
+        self._errors(worker, 2)
+        self._errors(worker, 1, kind="TimeoutError")
+
+        assert worker._consecutive_errors == 1
+        assert worker._last_error_type == "TimeoutError"
+
+    def test_the_end_of_an_error_resets_the_count(self, worker):
+        self._errors(worker, 2)
+        worker.serial_error_manager("", "")
+
+        assert worker._consecutive_errors == 0
+        assert worker._last_error_type is None
+
+    def test_closing_resets_the_count(self, open_worker):
+        self._errors(open_worker, 5)
+
+        open_worker.close_port()
+
+        assert open_worker._consecutive_errors == 0
+
+    def test_errors_of_the_transport_are_counted(self, open_worker, factory):
+        factory.made[0].error_s.emit("ResourceError", "unplugged")
+
+        assert open_worker._consecutive_errors == 1
+
+    def test_a_lost_connection_closes_at_once(self, open_worker, factory, qtbot):
+        messages = []
+        open_worker.update_console_text_s.connect(messages.append)
+
+        with qtbot.waitSignal(open_worker.close_for_error_s, timeout=1000):
+            factory.made[0].connection_lost_s.emit("tcp://a.local closed the connection")
+
+        assert messages == ["Connection lost: tcp://a.local closed the connection"]
+
+    def test_received_data_of_the_transport_reaches_the_queue(self, open_worker, factory):
+        factory.made[0].data_received_s.emit(b"ok\n")
+
+        assert open_worker.serialRxQueue.get() == "ok\n"
+
+
+@pytest.mark.usefixtures("qapp")
+class TestWithTheSimulator:
+    """The real simulator transport, created by the default factory."""
 
     @pytest.fixture
-    def threaded_worker(self, qapp, qtbot):
-        thread = QThread()
+    def sim_worker(self):
         worker = SerialWorker(Queue(), Queue())
-        worker.moveToThread(thread)
-        thread.start()
-        worker.set_simulator_s.emit(True, 100.0)
-        opener = _Opener()
-        opener.open_s.connect(worker.open_port)
-        with qtbot.waitSignal(worker.open_port_s, timeout=2000) as opened:
-            opener.open_s.emit(SIMULATOR_PORT_NAME, 115200)
-        assert opened.args == [True]
+        worker.set_simulator(True, 20.0)
         yield worker
-        thread.quit()
-        thread.wait(2000)
+        if worker.simulator_transport is not None:
+            worker.simulator_transport.close()
 
-    def test_blocking_close_stops_the_simulator_without_a_timer_warning(self, threaded_worker):
-        warnings = []
-        previous = qInstallMessageHandler(lambda mode, context, message: warnings.append(message))
-        try:
-            QMetaObject.invokeMethod(threaded_worker, "close_port", Qt.BlockingQueuedConnection)
-        finally:
-            qInstallMessageHandler(previous)
+    def test_the_simulator_is_listed_last(self, sim_worker, mocker, qtbot):
+        a_real_port(mocker)
+        sim_worker.set_link_options("qt", ["fluidnc.local"])
 
-        assert threaded_worker.serial_port.isOpen() is False
-        assert [message for message in warnings if "Timer" in message] == []
+        with qtbot.waitSignal(sim_worker.get_port_list_s, timeout=1000) as blocker:
+            sim_worker.get_port_list()
+
+        assert blocker.args == [["COM3", "tcp://fluidnc.local", SIMULATOR_PORT_NAME], [9600, 115200]]
+
+    def test_the_simulator_answers(self, sim_worker, qtbot):
+        with qtbot.waitSignal(sim_worker.open_port_s, timeout=1000) as blocker:
+            sim_worker.open_port(SIMULATOR_PORT_NAME, 115200)
+
+        assert blocker.args == [True]
+        assert sim_worker.transport is sim_worker.simulator_transport
+        assert sim_worker.simulator_transport.speed == 20.0
+        qtbot.waitUntil(lambda: sim_worker.serialRxQueue.qsize() >= 2, timeout=1000)
+        received = [sim_worker.serialRxQueue.get() for _ in range(2)]
+        assert [line.strip() for line in received] == ["", "Grbl 1.1h ['$' for help]"]
+
+    def test_the_simulator_is_created_only_when_opened(self, sim_worker):
+        assert sim_worker.simulator_transport is None
+
+    def test_the_simulator_is_kept_between_connections(self, sim_worker, factory):
+        sim_worker.open_port(SIMULATOR_PORT_NAME, 115200)
+        simulator = sim_worker.simulator_transport
+        sim_worker.close_port()
+        sim_worker._transport_factory = factory
+        sim_worker.open_port("COM3", 115200)
+        sim_worker.close_port()
+        sim_worker.open_port(SIMULATOR_PORT_NAME, 115200)
+
+        assert sim_worker.transport is simulator
+        assert [t.kind for t in factory.made] == ["serial"]
+
+    def test_a_new_speed_reaches_the_open_simulator(self, sim_worker):
+        sim_worker.open_port(SIMULATOR_PORT_NAME, 115200)
+
+        sim_worker.set_simulator(True, 5.0)
+
+        assert sim_worker.simulator_transport.speed == 5.0
+
+    def test_a_disabled_simulator_is_not_listed_or_opened(self, sim_worker, mocker, qtbot, factory):
+        a_real_port(mocker)
+        sim_worker.set_simulator(False, 1.0)
+        sim_worker._transport_factory = factory
+
+        with qtbot.waitSignal(sim_worker.get_port_list_s, timeout=1000) as blocker:
+            sim_worker.get_port_list()
+        sim_worker.open_port(SIMULATOR_PORT_NAME, 115200)
+
+        assert blocker.args[0] == ["COM3"]
+        assert [t.kind for t in factory.made] == ["serial"]
+        assert sim_worker.simulator_transport is None
+
+    def test_no_simulator_by_default(self, mocker, qtbot):
+        a_real_port(mocker)
+        worker = SerialWorker(Queue(), Queue())
+
+        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
+            worker.get_port_list()
+
+        assert not worker.simulator_enabled
+        assert blocker.args[0] == ["COM3"]
+
+    def test_the_signal_sets_the_simulator(self, sim_worker):
+        sim_worker.set_simulator_s.emit(False, 3.0)
+
+        assert not sim_worker.simulator_enabled
+        assert sim_worker.simulator_speed == 3.0

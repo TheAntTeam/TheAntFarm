@@ -66,6 +66,7 @@ class AntFarmCore(QObject):
     stop_done_s = Signal()  # a stopped job has ended
     report_status_report_s = Signal(Od)
     homed_changed_s = Signal(bool)
+    firmware_changed_s = Signal(str)  # the firmware the machine named in its banner: "GRBL 1.1", "FluidNC"
     # G-code files
     update_bbox_s = Signal(tuple)
     update_gcode_s = Signal(str, list, bool, bool)  # tag, vectors, visible, redraw
@@ -122,6 +123,7 @@ class AntFarmCore(QObject):
     _open_port_sr = Signal(str, int)
     _close_port_sr = Signal()
     _set_simulator_sr = Signal(bool, float)
+    _set_link_options_sr = Signal(str, list)
     _get_port_list_sr = Signal()
 
     def __init__(self, settings, control_worker=None, serial_worker=None, parent=None):
@@ -147,6 +149,7 @@ class AntFarmCore(QObject):
 
         # State kept in the core's thread.
         self._homed = False
+        self._firmware = ""
         self._gcode_info: Dict[str, Tuple[str, list, Optional[tuple]]] = {}
 
         self._wire()
@@ -162,6 +165,7 @@ class AntFarmCore(QObject):
             getattr(sw, name).connect(getattr(self, name))
         sw.update_console_text_s.connect(self.update_console_text_s)
         cw.homed_changed_s.connect(self._on_homed_changed)
+        cw.dialect_changed_s.connect(self._on_dialect_changed)
         cw.gcode_info_s.connect(self._on_gcode_info)
 
         # Controller and serial link (was done by the Control tab).
@@ -217,6 +221,15 @@ class AntFarmCore(QObject):
     def _on_homed_changed(self, homed: bool) -> None:
         self._homed = homed
         self.homed_changed_s.emit(homed)
+
+    @property
+    def firmware(self) -> str:
+        """The firmware that the machine named when it started, empty until it has."""
+        return self._firmware
+
+    def _on_dialect_changed(self, name: str) -> None:
+        self._firmware = name
+        self.firmware_changed_s.emit(name)
 
     def _on_gcode_info(self, path: str, tag: str, vectors: list, bbox: object) -> None:
         self._gcode_info[path] = (tag, vectors, bbox)
@@ -381,3 +394,7 @@ class AntFarmCore(QObject):
     def set_simulator(self, enabled: bool, speed: float) -> None:
         """Use the GRBL simulator instead of a serial port (takes effect at the next connection)."""
         self._set_simulator_sr.emit(enabled, speed)
+
+    def set_link_options(self, serial_backend: str, network_hosts: list) -> None:
+        """Choose the serial library (``qt`` or ``pyserial``) and the network addresses to list."""
+        self._set_link_options_sr.emit(serial_backend, list(network_hosts))

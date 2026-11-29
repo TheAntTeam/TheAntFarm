@@ -1,11 +1,11 @@
 import logging
 import random
-import re
 import string
 import traceback
 from collections import OrderedDict, deque
 
 import numpy as np
+from machine_link.dialects import Grbl11
 from PySide6.QtCore import QObject
 from shape_core import GCodeAlignment, GCodeLeveler, GCodeParser, GCoder
 
@@ -13,23 +13,10 @@ logger = logging.getLogger(__name__)
 
 
 class ControlController(QObject):
-    STATUSPAT = re.compile(
-        r"^<(\w*?),MPos:([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),"
-        r"([+\-]?\d*\.\d*),WPos:([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),"
-        r"([+\-]?\d*\.\d*),?(.*)>$"
-    )
-    POSPAT = re.compile(
-        r"^\[(...):([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),([+\-]?\d*\.\d*),"
-        r"([+\-]?\d*\.\d*):?(\d*)\]$"
-    )
-    TLOPAT = re.compile(r"^\[(...):([+\-]?\d*\.\d*)\]$")
-    DOLLARPAT = re.compile(r"^\[G\d* .*\]$")
-    SPLITPAT = re.compile(r"[:,]")
-    VARPAT = re.compile(r"^\$(\d+)=(\d*\.?\d*) *\(?.*")
-
     def __init__(self, settings):
         super(ControlController, self).__init__()
         self.settings = settings
+        self.dialect = Grbl11()
 
         self.status = []
         self.mpos_a = np.array([0, 0, 0])
@@ -111,77 +98,26 @@ class ControlController(QObject):
 
         return [ack_prb_flag, ack_abl_flag, send_next, other_cmd_flag]
 
+    def set_dialect(self, dialect) -> None:
+        """Read the reports of the machine as ``dialect`` says (see ``machine_link.dialects``)."""
+        self.dialect = dialect
+
     def parse_bracket_angle(self, line):
-        line_stripped = line.strip()
-        fields = line_stripped[1:-1].split("|")
-        self.status = fields[0]
-        self.status_report_od["state"] = fields[0]
-        self.status_report_od["pins"] = ""  # Cleaning limit pins status
-
-        for field in fields[1:]:
-            word = self.SPLITPAT.split(field.strip())
-            if word[0] == "MPos":
-                try:
-                    self.mpos_a = np.array([float(word[1]), float(word[2]), float(word[3])])
-                    self.status_report_od["mpos"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-            elif word[0] == "F":
-                try:
-                    self.status_report_od["curfeed"] = float(word[1])
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-            elif word[0] == "FS":
-                try:
-                    self.status_report_od["curfeed"] = float(word[1])
-                    self.status_report_od["curspindle"] = float(word[2])
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-            elif word[0] == "Bf":
-                try:
-                    self.status_report_od["planner"] = int(word[1])
-                    self.status_report_od["rxbytes"] = int(word[2])
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-            elif word[0] == "Ov":
-                try:
-                    self.status_report_od["OvFeed"] = int(word[1])
-                    self.status_report_od["OvRapid"] = int(word[2])
-                    self.status_report_od["OvSpindle"] = int(word[3])
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-            elif word[0] == "WCO":
-                try:
-                    self.wco_a = np.array([float(word[1]), float(word[2]), float(word[3])])
-                    self.status_report_od["wco"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-            elif word[0] == "Pn":
-                try:
-                    self.status_report_od["pins"] = word[1]
-                except (ValueError, IndexError) as e:
-                    logger.error(e, exc_info=True)
-                except Exception:
-                    logger.error("Uncaught exception: %s", traceback.format_exc())
-
+        """Merge a ``<...>`` status report into ``status_report_od`` and return it."""
+        report = self.dialect.parse_status(line)
+        self.status = report["state"]
+        if "mpos" in report:
+            self.mpos_a = np.array(report["mpos"])
+        if "wco" in report:
+            self.wco_a = np.array(report["wco"])
+        for key, value in report.items():
+            self.status_report_od[key] = np.array(value) if key in ("mpos", "wco") else value
         self.wpos_a = self.mpos_a - self.wco_a
         self.status_report_od["wpos"] = self.wpos_a
         return self.status_report_od
 
     def parse_bracket_square(self, line):
-        word = self.SPLITPAT.split(line.rstrip()[1:-1])
+        word = self.dialect.split_report(line)
 
         if word[0] == "PRB":
             self.parse_probe_report(word)
@@ -192,24 +128,11 @@ class ControlController(QObject):
                 logger.error(e, exc_info=True)
             except Exception:
                 logger.error("Uncaught exception: %s", traceback.format_exc())
-        elif word[0] == "G54":
-            self.workspace_params_od["G54"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G55":
-            self.workspace_params_od["G55"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G56":
-            self.workspace_params_od["G56"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G57":
-            self.workspace_params_od["G57"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G58":
-            self.workspace_params_od["G58"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G59":
-            self.workspace_params_od["G59"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G28":
-            self.workspace_params_od["G28"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G30":
-            self.workspace_params_od["G30"] = np.array([float(word[1]), float(word[2]), float(word[3])])
-        elif word[0] == "G92":
-            self.workspace_params_od["G92"] = np.array([float(word[1]), float(word[2]), float(word[3])])
+        else:
+            coordinates = self.dialect.coordinate_report(word)
+            if coordinates is not None:
+                name, position = coordinates
+                self.workspace_params_od[name] = np.array(position)
 
         return self.prb_val[0]
 
@@ -223,7 +146,7 @@ class ControlController(QObject):
         auto bed levelling would be computed from a wrong position.
         """
         try:
-            position = [float(word[1]), float(word[2]), float(word[3])]
+            position, self.prb_succeeded = self.dialect.probe_report(word)
         except (ValueError, IndexError) as e:
             logger.error(e, exc_info=True)
             self.prb_succeeded = False
@@ -233,9 +156,6 @@ class ControlController(QObject):
             self.prb_succeeded = False
             return
 
-        # The flag is optional: some firmwares do not report it.
-        flag = word[4].strip() if len(word) > 4 else "1"
-        self.prb_succeeded = flag.lower() not in ("0", "false")
         if not self.prb_succeeded:
             logger.error(
                 "Probe not triggered: the axis reached the probe limit without contact. The measurement is discarded."
@@ -247,17 +167,8 @@ class ControlController(QObject):
         self.prb_updated = True
 
     def parse_tlo_report(self, word):
-        """Parse a ``[TLO:...]`` report.
-
-        GRBL 1.1 prints a single value (``[TLO:8.250]``) while FluidNC, which
-        keeps one offset per axis, prints one value per axis
-        (``[TLO:0.000,0.000,8.250]``). In both cases the value applied to Z is
-        used as tool length offset.
-        """
-        values = [float(item) for item in word[1:] if item.strip()]
-        if not values:
-            raise ValueError(f"Empty tool length offset report: {word}")
-        self.workspace_params_od["TLO"] = values[2] if len(values) > 2 else values[0]
+        """Parse a ``[TLO:...]`` report: the offset applied to Z (one value on GRBL, one per axis on FluidNC)."""
+        self.workspace_params_od["TLO"] = self.dialect.tool_length_offset(word)
 
     def cmd_probe(self):
         self.prb_updated = False

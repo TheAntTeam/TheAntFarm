@@ -137,7 +137,9 @@ class TestGrblSimulatorSettings:
 
         ui_tab = UiControlTab.__new__(UiControlTab)
         ui_tab.core = Mock()
-        ui_tab.app_settings = Mock(grbl_simulator_enabled=enabled, grbl_simulator_speed=speed)
+        ui_tab.app_settings = Mock(
+            grbl_simulator_enabled=enabled, grbl_simulator_speed=speed, serial_backend="qt", network_hosts=["a.local"]
+        )
         return ui_tab
 
     def test_startup_applies_the_stored_settings_then_lists_the_ports(self):
@@ -145,6 +147,7 @@ class TestGrblSimulatorSettings:
 
         ui_tab.init_serial_port_cb()
 
+        ui_tab.core.set_link_options.assert_called_once_with("qt", ["a.local"])
         ui_tab.core.set_simulator.assert_called_once_with(True, 4.0)
         ui_tab.core.refresh_ports.assert_called_once_with()
 

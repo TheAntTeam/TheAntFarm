@@ -364,6 +364,7 @@ class UiControlTab(QObject):
 
     def init_serial_port_cb(self):
         """Initialize the serial ports' ui elements."""
+        self.core.set_link_options(self.app_settings.serial_backend, self.app_settings.network_hosts)
         self.apply_simulator_settings(self.app_settings.grbl_simulator_enabled, self.app_settings.grbl_simulator_speed)
 
     @Slot(bool, float)

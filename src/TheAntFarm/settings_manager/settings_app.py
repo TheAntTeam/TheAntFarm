@@ -64,6 +64,8 @@ class AppSettingsHandler:
     CONFIRMATIONS = ("confirm_play", "confirm_homing", "confirm_tool_change", "confirm_zero")
     CONFIRM_DEFAULT = True
     GRBL_SIMULATOR_SPEED_DEFAULT = 1.0
+    SERIAL_BACKEND_DEFAULT = "qt"
+    NETWORK_HOSTS_DEFAULT = ""
     GRBL_SIMULATOR_SPEED_MIN = 0.1
     GRBL_SIMULATOR_SPEED_MAX = 100.0
 
@@ -127,6 +129,8 @@ class AppSettingsHandler:
         self.serial_error_critical_threshold = self.SERIAL_ERROR_CRITICAL_THRESHOLD_DEFAULT
         self.grbl_simulator_enabled = self.GRBL_SIMULATOR_ENABLED_DEFAULT
         self.grbl_simulator_speed = self.GRBL_SIMULATOR_SPEED_DEFAULT
+        self.serial_backend = self.SERIAL_BACKEND_DEFAULT
+        self.network_hosts = []
         self.confirm_play = self.CONFIRM_DEFAULT
         self.confirm_homing = self.CONFIRM_DEFAULT
         self.confirm_tool_change = self.CONFIRM_DEFAULT
@@ -260,6 +264,7 @@ class AppSettingsHandler:
                 self.serial_error_warning_threshold = self.SERIAL_ERROR_WARNING_THRESHOLD_DEFAULT
                 self.serial_error_critical_threshold = self.SERIAL_ERROR_CRITICAL_THRESHOLD_DEFAULT
             self._read_grbl_simulator_settings(app_general)
+            self._read_link_settings(app_general)
             self._read_confirmation_settings(app_general)
 
         # Layers related application settings #
@@ -319,6 +324,13 @@ class AppSettingsHandler:
             speed = self.GRBL_SIMULATOR_SPEED_DEFAULT
         self.grbl_simulator_speed = speed
 
+    def _read_link_settings(self, app_general: configparser.SectionProxy) -> None:
+        """Read the serial library (``qt`` or ``pyserial``) and the network addresses, comma separated."""
+        backend = app_general.get("serial_backend", self.SERIAL_BACKEND_DEFAULT).strip().lower()
+        self.serial_backend = backend if backend in ("qt", "pyserial") else self.SERIAL_BACKEND_DEFAULT
+        hosts = app_general.get("network_hosts", self.NETWORK_HOSTS_DEFAULT)
+        self.network_hosts = [host.strip() for host in hosts.split(",") if host.strip()]
+
     def _update_last_serial_port(self) -> None:
         """Take the port and baud rate of the selectors, keeping the saved ones when a selector is empty."""
         port = self.main_win.ui.serial_ports_cb.currentText()
@@ -364,6 +376,8 @@ class AppSettingsHandler:
             "serial_error_critical_threshold": self.SERIAL_ERROR_CRITICAL_THRESHOLD_DEFAULT,
             "grbl_simulator_enabled": self.GRBL_SIMULATOR_ENABLED_DEFAULT,
             "grbl_simulator_speed": self.GRBL_SIMULATOR_SPEED_DEFAULT,
+            "serial_backend": self.SERIAL_BACKEND_DEFAULT,
+            "network_hosts": self.NETWORK_HOSTS_DEFAULT,
             **{name: self.CONFIRM_DEFAULT for name in self.CONFIRMATIONS},
         }
 
@@ -402,6 +416,8 @@ class AppSettingsHandler:
         app_general["serial_error_critical_threshold"] = str(self.serial_error_critical_threshold)
         app_general["grbl_simulator_enabled"] = str(self.grbl_simulator_enabled)
         app_general["grbl_simulator_speed"] = str(self.grbl_simulator_speed)
+        app_general["serial_backend"] = self.serial_backend
+        app_general["network_hosts"] = ", ".join(self.network_hosts)
         for name in self.CONFIRMATIONS:
             app_general[name] = str(getattr(self, name))
 
@@ -457,6 +473,8 @@ class AppSettingsHandler:
             "serial_error_critical_threshold": self.SERIAL_ERROR_CRITICAL_THRESHOLD_DEFAULT,
             "grbl_simulator_enabled": self.GRBL_SIMULATOR_ENABLED_DEFAULT,
             "grbl_simulator_speed": self.GRBL_SIMULATOR_SPEED_DEFAULT,
+            "serial_backend": self.SERIAL_BACKEND_DEFAULT,
+            "network_hosts": self.NETWORK_HOSTS_DEFAULT,
             **{name: self.CONFIRM_DEFAULT for name in self.CONFIRMATIONS},
         }
 
@@ -490,6 +508,8 @@ class AppSettingsHandler:
         app_general["serial_error_critical_threshold"] = str(self.SERIAL_ERROR_CRITICAL_THRESHOLD_DEFAULT)
         app_general["grbl_simulator_enabled"] = str(self.GRBL_SIMULATOR_ENABLED_DEFAULT)
         app_general["grbl_simulator_speed"] = str(self.GRBL_SIMULATOR_SPEED_DEFAULT)
+        app_general["serial_backend"] = self.SERIAL_BACKEND_DEFAULT
+        app_general["network_hosts"] = self.NETWORK_HOSTS_DEFAULT
         for name in self.CONFIRMATIONS:
             app_general[name] = str(self.CONFIRM_DEFAULT)
 

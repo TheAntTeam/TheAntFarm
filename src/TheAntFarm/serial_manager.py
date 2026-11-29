@@ -1,13 +1,28 @@
-import logging
-import sys
-import traceback
-from typing import Optional
+"""The serial worker: the link to the machine in its own thread.
 
-from grbl_simulator import SIMULATOR_PORT_NAME, SimulatedSerialPort
-from PySide6.QtCore import QIODevice, QObject, Signal, Slot
-from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
+It opens a transport for the address the user picks (a serial port, a network address or the simulator),
+writes what the controller sends and puts every line received into the RX queue of the controller.
+"""
+
+import logging
+import traceback
+from typing import Callable, List, Optional
+
+from grbl_simulator import SIMULATOR_PORT_NAME
+from machine_link.transports import (
+    DEFAULT_SERIAL_BACKEND,
+    SERIAL_BACKENDS,
+    TCP_PREFIX,
+    Transport,
+    default_transport_factory,
+    list_serial_ports,
+    transport_kind,
+)
+from PySide6.QtCore import QObject, Signal, Slot
 
 logger = logging.getLogger(__name__)
+
+TransportFactory = Callable[[str, QObject, str], Transport]
 
 
 class SerialWorker(QObject):
@@ -19,22 +34,25 @@ class SerialWorker(QObject):
     close_for_error_s = Signal()
     set_simulator_s = Signal(bool, float)
 
-    def __init__(self, serial_rx_queue, serial_tx_queue):
-        super(SerialWorker, self).__init__()
-        self.serial_port = QSerialPort(self)
-        self.serial_port.readyRead.connect(self.receive)
-        self.serial_port.errorOccurred.connect(self.serial_error_manager)
-        self.refresh_port_list_s.connect(self.get_port_list)
+    SEND_TIMEOUT_MS = 200
+    QUEUE_SEND_TIMEOUT_MS = 1000
 
-        self._hardware_port = self.serial_port
-        self.simulated_port: Optional[SimulatedSerialPort] = None
+    def __init__(self, serial_rx_queue, serial_tx_queue, transport_factory: Optional[TransportFactory] = None):
+        super(SerialWorker, self).__init__()
+        self.refresh_port_list_s.connect(self.get_port_list)
+        self._transport_factory = transport_factory or default_transport_factory
+
+        self.transport: Optional[Transport] = None
+        self.simulator_transport: Optional[Transport] = None
         self.simulator_enabled = False
         self.simulator_speed = 1.0
         self.set_simulator_s.connect(self.set_simulator)
+        self.serial_backend = DEFAULT_SERIAL_BACKEND
+        self.network_hosts: List[str] = []
 
         self.serialRxQueue = serial_rx_queue  # FIFO RX Queue to pass data to control thread
         self.serialTxQueue = serial_tx_queue  # FIFO TX Queue to get data from control thread
-        self.residual_string = ""
+        self.residual = b""
 
         self.count_queue_sent = 0
         self.count_sent = 0
@@ -47,27 +65,12 @@ class SerialWorker(QObject):
 
     @Slot()
     def get_port_list(self):
-        """Return serial port list."""
-        port_l = QSerialPortInfo().availablePorts()
-        port_name_l = []
-        for port in port_l:
-            if port.hasVendorIdentifier():
-                port_name_l.append(port.portName())
-            else:
-                port_name = port.portName()
-                if sys.platform.startswith("linux"):
-                    if port_name.startswith(("ttyUSB", "ttyACM", "ttyAMA")):
-                        port_name_l.append(port_name)
-                elif sys.platform.startswith("darwin"):
-                    if "usb" in port_name.lower():
-                        port_name_l.append(port_name)
-                else:  # Windows — show all
-                    port_name_l.append(port_name)
-        port_name_l.sort()
+        """Send the serial ports, then the network addresses, then the simulator if it is enabled."""
+        names, bauds = list_serial_ports(self.serial_backend)
+        names = names + list(self.network_hosts)
         if self.simulator_enabled:
-            port_name_l.append(SIMULATOR_PORT_NAME)
-        bauds_ls = port_l[0].standardBaudRates() if port_l else QSerialPortInfo.standardBaudRates()
-        self.get_port_list_s.emit(port_name_l, bauds_ls)
+            names.append(SIMULATOR_PORT_NAME)
+        self.get_port_list_s.emit(names, bauds)
 
     @Slot(bool, float)
     def set_simulator(self, enabled: bool, speed: float) -> None:
@@ -76,34 +79,66 @@ class SerialWorker(QObject):
             logger.info(f"{SIMULATOR_PORT_NAME} {'listed among' if enabled else 'removed from'} the serial ports.")
         self.simulator_enabled = enabled
         self.simulator_speed = speed
-        if self.simulated_port is not None:
-            self.simulated_port.speed = speed
+        if self.simulator_transport is not None:
+            self.simulator_transport.speed = speed
 
-    def _select_port(self, port: str) -> None:
-        """Use the simulator for its port name and the hardware port for any other."""
-        if port == SIMULATOR_PORT_NAME and self.simulator_enabled:
-            if self.simulated_port is None:
-                self.simulated_port = SimulatedSerialPort(self, speed=self.simulator_speed)
-                self.simulated_port.readyRead.connect(self.receive)
-            if self.serial_port is not self.simulated_port:
-                self._hardware_port = self.serial_port
-                self.serial_port = self.simulated_port
-        elif self.serial_port is self.simulated_port:
-            self.serial_port = self._hardware_port
+    @Slot(str, list)
+    def set_link_options(self, serial_backend: str, network_hosts: list) -> None:
+        """Choose the serial library and the network addresses to list (``host[:port]``)."""
+        if serial_backend not in SERIAL_BACKENDS:
+            logger.warning(f"Unknown serial backend {serial_backend!r}, using {DEFAULT_SERIAL_BACKEND}.")
+            serial_backend = DEFAULT_SERIAL_BACKEND
+        if serial_backend != self.serial_backend and self.transport is not None and self.transport.kind == "serial":
+            if not self.transport.is_open():
+                self._drop_transport()
+        self.serial_backend = serial_backend
+        hosts = []
+        for host in network_hosts:
+            host = host.strip()
+            if host:
+                hosts.append(host if host.startswith(TCP_PREFIX) else TCP_PREFIX + host)
+        self.network_hosts = hosts
+
+    def _drop_transport(self) -> None:
+        if self.transport is not None and self.transport is not self.simulator_transport:
+            self.transport.deleteLater()
+        self.transport = None
+
+    def _transport_for(self, address: str) -> Transport:
+        """The transport for ``address``: the simulator is kept between connections, the others are new."""
+        kind = transport_kind(address, self.simulator_enabled)
+        if self.transport is not None and self.transport.kind == kind and kind != "tcp":
+            return self.transport
+        self._drop_transport()
+        if kind == "simulator":
+            if self.simulator_transport is None:
+                self.simulator_transport = self._connect(
+                    self._transport_factory("simulator", self, self.serial_backend)
+                )
+                self.simulator_transport.speed = self.simulator_speed
+            self.transport = self.simulator_transport
+        else:
+            self.transport = self._connect(self._transport_factory(kind, self, self.serial_backend))
+        return self.transport
+
+    def _connect(self, transport: Transport) -> Transport:
+        transport.data_received_s.connect(self.receive)
+        transport.error_s.connect(self.serial_error_manager)
+        transport.connection_lost_s.connect(self.connection_lost)
+        return transport
 
     def open_port(self, port, baud_rate):
-        """Open passed serial port. Return outcome of operation. True if success, otherwise False."""
+        """Open the port ``port``; emit ``open_port_s`` with the outcome."""
         if port:
             logger.debug("Opening " + port)
             self.update_console_text_s.emit("Opening " + port)
+            self.residual = b""
             try:
-                self._select_port(port)
-                self.serial_port.setPortName(port)
-                if self.serial_port.open(QIODevice.ReadWrite):
-                    self.serial_port.setBaudRate(baud_rate)
+                transport = self._transport_for(port)
+                if transport.open(port, baud_rate):
                     self.open_port_s.emit(True)
                 else:
-                    self.update_console_text_s.emit("COM port could not be opened." + self.serial_port.errorString())
+                    self.update_console_text_s.emit("COM port could not be opened." + transport.error_string())
                     self.open_port_s.emit(False)
             except IOError:
                 logger.debug("COM port already in use.")
@@ -115,52 +150,44 @@ class SerialWorker(QObject):
 
     @Slot()
     def close_port(self):
-        """Close serial port."""
-        logger.debug("Closing " + self.serial_port.portName())
-        self.update_console_text_s.emit("Closing " + self.serial_port.portName())
+        """Close the open port."""
         self.reset_error_count()
-        self.serial_port.close()
+        if self.transport is None:
+            return
+        logger.debug("Closing " + self.transport.address)
+        self.update_console_text_s.emit("Closing " + self.transport.address)
+        self.transport.close()
 
-    @Slot()
-    def receive(self):
-        if self.serial_port.canReadLine():
-            data_out_not_decoded = self.serial_port.readAll().data()
+    @Slot(bytes)
+    def receive(self, data: bytes) -> None:
+        """Put every complete line of ``data`` into the RX queue; keep the rest for the next data."""
+        lines = (self.residual + data).split(b"\n")
+        self.residual = lines.pop()
+        for raw in lines:
             try:
-                data_out = data_out_not_decoded.decode()
+                line = (raw + b"\n").decode()
             except UnicodeDecodeError as e:
-                logger.error(f"Invalid Serial Data, unable to decoding [{data_out_not_decoded}], error: {e}")
-                data_out = ""
-            if data_out:
-                # logger.debug("data in: " + data_out)
-                self.residual_string = self.residual_string + data_out
-                # logger.debug("Residual string: " + self.residual_string)
-                res_split = self.residual_string.splitlines(True)
-                self.residual_string = ""
-                while res_split:
-                    element = res_split.pop(0)
-                    if "\n" in element:
-                        self.serialRxQueue.put(element)
-                        # logger.debug("RXelem: " + element)
-                        self.rx_queue_not_empty_s.emit()
-                    else:
-                        self.residual_string = element
-                # logger.debug("Final residual string: " + self.residual_string)
+                logger.error(f"Invalid Serial Data, unable to decoding [{raw}], error: {e}")
+                continue
+            self.serialRxQueue.put(line)
+            self.rx_queue_not_empty_s.emit()
+
+    def _write(self, data, timeout_ms: int) -> None:
+        if isinstance(data, int):
+            return  # do nothing, this should not happen
+        if not isinstance(data, bytes):
+            data = data.encode("utf-8")
+        self.transport.write(data, timeout_ms)
+
+    def _is_open(self) -> bool:
+        return self.transport is not None and self.transport.is_open()
 
     @Slot(bytes)
     def send(self, data):
-        if self.serial_port.isOpen():
+        if self._is_open():
             try:
-                # logger.debug("data sent: " + str(data))
                 self.count_sent += 1
-                # logger.debug("Sent count: " + str(self.count_sent))
-                if isinstance(data, bytes):
-                    self.serial_port.write(data)
-                    self.serial_port.waitForBytesWritten(msecs=200)
-                elif isinstance(data, int):
-                    pass  # do nothing, this should not happen
-                else:
-                    self.serial_port.write(data.encode())
-                    self.serial_port.waitForBytesWritten(msecs=200)
+                self._write(data, self.SEND_TIMEOUT_MS)
             except AttributeError as e:
                 logger.error(e, exc_info=True)
             except Exception:
@@ -168,36 +195,22 @@ class SerialWorker(QObject):
 
     @Slot()
     def send_from_queue(self):
-        if self.serial_port.isOpen():
+        if self._is_open():
             try:
                 if not self.serialTxQueue.empty():
                     data = self.serialTxQueue.get()
-                    # logger.debug("data sent: " + str(data))
                     self.count_queue_sent += 1
                     logger.debug("Sent count: " + str(self.count_queue_sent))
-                    if isinstance(data, bytes):
-                        self.serial_port.write(data)
-                        self.serial_port.waitForBytesWritten(msecs=1000)
-                    elif isinstance(data, int):
-                        pass  # do nothing, this should not happen
-                        # self.serial_port.write(data)
-                    else:
-                        self.serial_port.write(data.encode("utf-8"))
-                        self.serial_port.waitForBytesWritten(msecs=1000)
-                    # if not self.serial_port.waitForBytesWritten(msecs=10):
-                    #     logger.debug("data not completely sent: " + str(data))
-                    self.serial_port.flush()
+                    self._write(data, self.QUEUE_SEND_TIMEOUT_MS)
             except AttributeError as e:
                 logger.error(e, exc_info=True)
             except Exception:
                 logger.error("Uncaught exception: %s", traceback.format_exc())
 
-    @Slot()
-    def serial_error_manager(self):
-        error_type = self.serial_port.error()
-        if error_type != QSerialPort.SerialPortError.NoError:
-            error_msg = self.serial_port.errorString()
-
+    @Slot(str, str)
+    def serial_error_manager(self, error_type: str, error_msg: str) -> None:
+        """Count errors of the same kind: warn after a few, close the port after too many."""
+        if error_type:
             # Reset counter if error type changes
             if error_type != self._last_error_type:
                 self._consecutive_errors = 0
@@ -205,7 +218,6 @@ class SerialWorker(QObject):
 
             self._consecutive_errors += 1
 
-            # Handle different error thresholds
             if self._consecutive_errors >= self._critical_threshold:
                 logger.error(f"Critical error: {error_type} - {error_msg}")
                 logger.error("Too many consecutive errors, closing port")
@@ -218,6 +230,13 @@ class SerialWorker(QObject):
             # Reset counters when no error occurs
             self._consecutive_errors = 0
             self._last_error_type = None
+
+    @Slot(str)
+    def connection_lost(self, message: str) -> None:
+        """The link is gone (cable out, network down): tell the user and have the port closed."""
+        logger.error(f"Connection lost: {message}")
+        self.update_console_text_s.emit(f"Connection lost: {message}")
+        self.close_for_error_s.emit()
 
     def reset_error_count(self):
         """Reset error counters when connection is manually managed"""

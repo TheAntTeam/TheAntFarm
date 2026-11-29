@@ -250,6 +250,7 @@ class _FakeController(QObject):
     serial_send_s = Signal(bytes)
     serial_tx_available_s = Signal()
     homed_changed_s = Signal(bool)
+    dialect_changed_s = Signal(str)
     gcode_info_s = Signal(str, str, list, object)
     update_layer_s = Signal(Od, str, str, bool)
     update_path_s = Signal(str, list)

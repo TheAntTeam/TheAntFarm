@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from PySide6.QtCore import QIODevice
 
-from TheAntFarm.grbl_simulator import SIMULATOR_PORT_NAME, GrblSimulator, SimulatedSerialPort
+from TheAntFarm.grbl_simulator import GrblSimulator, SimulatedSerialPort
 
 
 @pytest.fixture
@@ -329,101 +329,6 @@ class TestSimulatedSerialPort:
 
     def test_closed_port_refuses_writes(self, port):
         assert port.write(b"?") == -1
-
-
-def a_real_port(mocker):
-    real = mocker.Mock()
-    real.portName.return_value = "COM3"
-    real.hasVendorIdentifier.return_value = True
-    real.standardBaudRates.return_value = [9600, 115200]
-    mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[real])
-
-
-@pytest.mark.usefixtures("qapp")
-class TestSerialWorkerWithSimulator:
-    @pytest.fixture
-    def worker(self, mock_serial_port):
-        from TheAntFarm.serial_manager import SerialWorker
-
-        worker = SerialWorker(Queue(), Queue())
-        worker.serial_port = mock_serial_port
-        worker.set_simulator(True, 20.0)
-        yield worker
-        if worker.simulated_port is not None:
-            worker.simulated_port.close()
-
-    def test_simulator_is_listed_last(self, worker, mocker, qtbot):
-        a_real_port(mocker)
-
-        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
-            worker.get_port_list()
-
-        assert blocker.args == [["COM3", SIMULATOR_PORT_NAME], [9600, 115200]]
-
-    def test_simulator_is_listed_without_any_port(self, worker, mocker, qtbot):
-        mocker.patch("PySide6.QtSerialPort.QSerialPortInfo.availablePorts", return_value=[])
-
-        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
-            worker.get_port_list()
-
-        assert blocker.args[0] == [SIMULATOR_PORT_NAME]
-        assert 115200 in blocker.args[1]
-
-    def test_opening_the_simulator_and_then_a_real_port(self, worker, mock_serial_port, qtbot):
-        with qtbot.waitSignal(worker.open_port_s, timeout=1000) as blocker:
-            worker.open_port(SIMULATOR_PORT_NAME, 115200)
-
-        assert blocker.args == [True]
-        assert worker.serial_port is worker.simulated_port
-        assert worker.simulated_port.speed == 20.0
-        qtbot.waitUntil(lambda: not worker.serialRxQueue.empty(), timeout=1000)
-        mock_serial_port.setPortName.assert_not_called()
-
-        worker.close_port()
-        worker.open_port("COM3", 115200)
-
-        assert worker.serial_port is mock_serial_port
-        mock_serial_port.setPortName.assert_called_once_with("COM3")
-
-    def test_the_simulator_is_created_only_when_opened(self, worker):
-        assert worker.simulated_port is None
-
-    def test_a_new_speed_reaches_the_open_simulator(self, worker, qtbot):
-        worker.open_port(SIMULATOR_PORT_NAME, 115200)
-
-        worker.set_simulator(True, 5.0)
-
-        assert worker.simulated_port.speed == 5.0
-
-    def test_disabled_simulator_is_not_listed_or_opened(self, worker, mock_serial_port, mocker, qtbot):
-        a_real_port(mocker)
-        worker.set_simulator(False, 1.0)
-
-        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
-            worker.get_port_list()
-        worker.open_port(SIMULATOR_PORT_NAME, 115200)
-
-        assert blocker.args[0] == ["COM3"]
-        assert worker.serial_port is mock_serial_port
-        assert worker.simulated_port is None
-
-    def test_no_simulator_by_default(self, mocker, qtbot):
-        from TheAntFarm.serial_manager import SerialWorker
-
-        a_real_port(mocker)
-        worker = SerialWorker(Queue(), Queue())
-
-        with qtbot.waitSignal(worker.get_port_list_s, timeout=1000) as blocker:
-            worker.get_port_list()
-
-        assert not worker.simulator_enabled
-        assert blocker.args[0] == ["COM3"]
-
-    def test_the_signal_sets_the_simulator(self, worker, qtbot):
-        worker.set_simulator_s.emit(False, 3.0)
-
-        assert not worker.simulator_enabled
-        assert worker.simulator_speed == 3.0
 
 
 JOB = [

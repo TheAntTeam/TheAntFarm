@@ -39,6 +39,7 @@ class ControllerSignals(QObject):
     stop_done_s = Signal()  # A stopped job has ended: the reset, if any, has been sent to the machine
     line_rejected_s = Signal(str, str, int)  # A line has been rejected, the machine is on hold: error, line, number
     homed_changed_s = Signal(bool)
+    dialect_changed_s = Signal(str)
 
     # Status report signal
     report_status_report_s = Signal(Od)
