@@ -20,7 +20,7 @@ class UiSettingsPreferencesTab(QObject):
     LAYER_TAGS = ("top", "bottom", "profile", "drill", "nc_top", "nc_bottom")
     LAYER_COLORS_TITLE = "LAYER COLORS ({} THEME)"
 
-    def __init__(self, ui, control_worker, settings):
+    def __init__(self, ui, core, settings):
         """
         Initialize ui elements of Settings/Preferences tab.
 
@@ -28,14 +28,14 @@ class UiSettingsPreferencesTab(QObject):
         ----------
         ui: Ui_MainWindow
             User interface object. Contains all user interface's children objects.
-        control_worker: ControllerWorker
-            Control thread worker object.
+        core: AntFarmCore
+            The machine side: commands, events and state.
         settings: SettingsHandler
             Handler object that allows the access all the settings.
         """
         super(UiSettingsPreferencesTab, self).__init__()
         self.ui = ui
-        self.control_wo = control_worker
+        self.core = core
         self.settings = settings
         self.app_settings = settings.app_settings
         self.jobs_settings = settings.jobs_settings
@@ -53,10 +53,10 @@ class UiSettingsPreferencesTab(QObject):
 
         self.ui.tool_probe_wm_pos_chb.clicked.connect(self.tool_probe_wm_pos_checked)
         self.ui.get_tool_probe_pb.clicked.connect(self.ask_tool_probe_position)
-        self.ask_status_report_s.connect(self.control_wo.report_status_report)
-        self.control_wo.report_status_report_s.connect(self.get_and_manage_status_report)
+        self.ask_status_report_s.connect(self.core.request_status_report)
+        self.core.report_status_report_s.connect(self.get_and_manage_status_report)
         self.ui.get_tool_change_pb.clicked.connect(self.ask_tool_change_position)
-        self.load_gcoder_cfg_s.connect(self.control_wo.update_gerber_cfg)
+        self.load_gcoder_cfg_s.connect(self.core.update_gerber_cfg)
         self.ui.save_settings_preferences_pb.clicked.connect(self.save_settings_preferences)
         self.ui.get_tool_camera_offset_pb.clicked.connect(self.ask_tool_camera_offset)
 

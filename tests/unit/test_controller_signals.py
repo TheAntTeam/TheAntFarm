@@ -63,14 +63,6 @@ def test_signal_update_probe_s(signals):
     assert hasattr(signals, "update_probe_s")
 
 
-def test_signal_send_abl_s(signals):
-    assert hasattr(signals, "send_abl_s")
-
-
-def test_signal_update_abl_s(signals):
-    assert hasattr(signals, "update_abl_s")
-
-
 def test_signal_update_bbox_s(signals):
     assert hasattr(signals, "update_bbox_s")
 
@@ -87,17 +79,23 @@ def test_signal_update_file_progress_s(signals):
     assert hasattr(signals, "update_file_progress_s")
 
 
-def test_signal_reset_controller_status_s(signals):
-    assert hasattr(signals, "reset_controller_status_s")
-
-
 def test_signal_stop_send_s(signals):
     assert hasattr(signals, "stop_send_s")
 
 
-def test_signal_send_tool_change_s(signals):
-    assert hasattr(signals, "send_tool_change_s")
-
-
 def test_signal_report_status_report_s(signals):
     assert hasattr(signals, "report_status_report_s")
+
+
+def test_signal_gcode_info_s(signals):
+    assert hasattr(signals, "gcode_info_s")
+
+
+def test_signal_homed_changed_s(signals):
+    assert hasattr(signals, "homed_changed_s")
+
+
+def test_the_signals_used_as_ui_commands_are_gone(signals):
+    """The front end calls AntFarmCore commands instead of emitting the worker's signals."""
+    for name in ("send_abl_s", "update_abl_s", "reset_controller_status_s", "send_tool_change_s"):
+        assert not hasattr(signals, name)

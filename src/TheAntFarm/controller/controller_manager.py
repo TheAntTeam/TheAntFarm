@@ -7,7 +7,6 @@ from collections import OrderedDict as Od
 from typing import Dict, List, Optional, Union
 
 from PySide6.QtCore import QThread, QTimer, Slot
-from PySide6.QtGui import QPixmap
 from shape_core import GCodeMacro, GCoder, MacroError
 
 from .controller_align import AlignController
@@ -49,8 +48,6 @@ class ControllerWorker(ControllerSignals):
         self.control_controller = ControlController(self.settings)
         self.align_controller = AlignController(self.settings)
 
-        self.send_tool_change_s.connect(self.start_tool_change)
-
         self.poll_timer = None
         self.camera_timer = None
         self.progress_timer = None
@@ -58,7 +55,7 @@ class ControllerWorker(ControllerSignals):
         self.reset_pending = False
         self.reset_reports_seen = 0
         self.logged_state = ""
-        self.homed = False
+        self._homed = False
         self.homing_requested = False
         self.homing_seen = False
 
@@ -145,9 +142,10 @@ class ControllerWorker(ControllerSignals):
     def stop_timers(self) -> None:
         """Stop the timers that belong to the calling thread.
 
-        A timer can only be stopped from its own thread: the GUI thread owns the poll and camera timers
-        (created by ``init_timers``), the control thread owns the progress timer of a job. Called by the
-        GUI thread when the application closes, and from the control thread right before it finishes.
+        A timer can only be stopped from its own thread. ``AntFarmCore`` runs ``init_timers`` in the control
+        thread, so the poll, camera, progress and stop timers belong to it, and they are stopped right before
+        that thread finishes. The core also calls it from its own thread when the application closes, which
+        stops nothing of the control thread.
         """
         for timer in (self.poll_timer, self.camera_timer, self.progress_timer, self.stop_reset_timer):
             if timer is not None and timer.thread() is QThread.currentThread():
@@ -580,6 +578,17 @@ class ControllerWorker(ControllerSignals):
             self.homed = False
             self.homing_requested = True
 
+    @property
+    def homed(self) -> bool:
+        return self._homed
+
+    @homed.setter
+    def homed(self, homed: bool) -> None:
+        """Every change is published with ``homed_changed_s`` (the front end must not read it from here)."""
+        if homed != self._homed:
+            self._homed = homed
+            self.homed_changed_s.emit(homed)
+
     def _track_homing_state(self) -> None:
         """Count a homing cycle that ends in ``Idle`` as a homing, also when its ``ok`` was not tied to it."""
         state = self.control_controller.status.lower()
@@ -647,7 +656,13 @@ class ControllerWorker(ControllerSignals):
 
     def vectorize_new_gcode_file(self, gcode_path):
         self.control_controller.load_gcode_file({}, gcode_path)
+        self._publish_gcode_info(gcode_path)
         self.gcode_vectorized_s.emit(gcode_path)
+
+    def _publish_gcode_info(self, gcode_path: str) -> None:
+        """Send the tag, vectors and bounding box of a loaded file, for the front end to keep."""
+        tag, vectors = self.control_controller.get_gcode_tag_and_v(gcode_path)
+        self.gcode_info_s.emit(gcode_path, tag, vectors, self.get_gcode_bbox(gcode_path))
 
     def select_active_gcode(self, gcode_path):
         if os.path.isfile(gcode_path):
@@ -681,6 +696,7 @@ class ControllerWorker(ControllerSignals):
             redraw = redraw_abl or redraw_align
             logger.debug("ABL Done")
             tag, v = self.control_controller.get_gcode_tag_and_v(gcode_path)
+            self._publish_gcode_info(gcode_path)
             logger.debug("Update Gcode View: " + str(redraw))
             self.update_gcode_s.emit(tag, v, visible, redraw)
         else:
@@ -953,11 +969,8 @@ class ControllerWorker(ControllerSignals):
 
     def on_camera_timeout(self):
         if self.align_active:
-            image = self.align_controller.camera_new_frame(self.camera_zoom)
-            if image:
-                self.update_camera_image_s.emit(QPixmap.fromImage(image))
-            else:
-                self.update_camera_image_s.emit(QPixmap())  # empty image
+            # A numpy RGB frame, or None: the front end builds the image (QPixmap belongs to the GUI thread).
+            self.update_camera_image_s.emit(self.align_controller.camera_new_frame(self.camera_zoom))
 
     def refresh_camera_list(self):
         cam_list = self.align_controller.get_camera_list()

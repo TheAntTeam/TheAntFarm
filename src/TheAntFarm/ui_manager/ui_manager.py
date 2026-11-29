@@ -29,12 +29,11 @@ class UiManager(QObject):
         logging.CRITICAL: "purple",
     }
 
-    def __init__(self, main_win, ui, control_worker, serial_worker, settings, style_manager=None):
+    def __init__(self, main_win, ui, core, settings, style_manager=None):
         super(UiManager, self).__init__()
         self.main_win = main_win
         self.ui = ui
-        self.controlWo = control_worker
-        self.serialWo = serial_worker
+        self.core = core
         self.settings = settings
         self.style_manager = style_manager
 
@@ -49,18 +48,16 @@ class UiManager(QObject):
 
         # UI Sub-Managers
         self.ui_load_layer_m = UiViewLoadLayerTab(
-            main_win, control_worker, self.vis_layer, self.L_TAGS, self.L_NAMES, self.settings.app_settings
+            main_win, core, self.vis_layer, self.L_TAGS, self.L_NAMES, self.settings.app_settings
         )
         self.ui_create_job_m = UiCreateJobLayerTab(
-            ui, control_worker, self.vis_layer, self.L_TAGS, self.L_NAMES, self.settings.jobs_settings
+            ui, core, self.vis_layer, self.L_TAGS, self.L_NAMES, self.settings.jobs_settings
         )
-        self.ui_control_tab_m = UiControlTab(
-            ui, control_worker, serial_worker, self.ctrl_layer, self.settings, style_manager
-        )
+        self.ui_control_tab_m = UiControlTab(ui, core, self.ctrl_layer, self.settings, style_manager)
         self.ui_align_tab_m = UiAlignTab(
-            main_win, control_worker, self.vis_align_layer, self.settings.app_settings, style_manager
+            main_win, core, self.vis_align_layer, self.settings.app_settings, style_manager
         )
-        self.ui_settings_tab_m = UiSettingsPreferencesTab(ui, control_worker, self.settings)
+        self.ui_settings_tab_m = UiSettingsPreferencesTab(ui, core, self.settings)
         self.ui_about_m = UiAbout(main_win, app_settings=self.settings.app_settings)
 
         self.ui.actionAbout.triggered.connect(self.ui_about_m.show_about_info)

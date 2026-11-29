@@ -4,6 +4,7 @@ import os
 from collections import OrderedDict as Od
 from typing import Optional
 
+import qimage2ndarray
 from PySide6.QtCore import QObject, Qt, Signal, Slot
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import QFileDialog, QHeaderView, QLabel
@@ -27,11 +28,11 @@ class UiAlignTab(QObject):
     APPLIED_ICON_COLOR = QColor(255, 255, 255)  # on the blue background of an applied alignment
     READY_ICON_COLOR = QColor(0, 0, 0)  # on the yellow background of an alignment ready to apply
 
-    def __init__(self, main_win, control_worker, vis_align_layer, app_settings, style_manager=None):
+    def __init__(self, main_win, core, vis_align_layer, app_settings, style_manager=None):
         super(UiAlignTab, self).__init__()
         self.main_win = main_win
         self.ui = self.main_win.ui
-        self.controlWo = control_worker
+        self.core = core
         self.vis_align_layer = vis_align_layer
         self.app_settings = app_settings
         self.style_manager = style_manager
@@ -46,12 +47,12 @@ class UiAlignTab(QObject):
         align_points_tw_horizontal_headers.setSectionResizeMode(3, QHeaderView.Stretch)
 
         # Align TAB related controls.
-        self.load_align_layer_s.connect(self.controlWo.load_new_align_layer)
-        self.controlWo.update_align_layer_s.connect(self.visualize_new_align_layer)
-        self.controlWo.update_align_layer_view_s.connect(self.flip_align_layer)
+        self.load_align_layer_s.connect(self.core.load_align_layer)
+        self.core.update_align_layer_s.connect(self.visualize_new_align_layer)
+        self.core.update_align_layer_view_s.connect(self.flip_align_layer)
         self.ui.main_tab_widget.currentChanged.connect(self.check_align_is_active)
-        self.align_active_s.connect(self.controlWo.set_align_is_active)
-        self.align_apply_s.connect(self.controlWo.set_align_active)
+        self.align_active_s.connect(self.core.set_camera_active)
+        self.align_apply_s.connect(self.core.set_align_active)
         # self.ui.apply_alignment_tb.clicked.connect(self.apply_align)
         self.ui.apply_alignment_tb.clicked.connect(
             lambda: self.set_alignment_tb_check(self.ui.apply_alignment_tb.isChecked())
@@ -61,48 +62,48 @@ class UiAlignTab(QObject):
         )
         self.ui.add_point_tb.clicked.connect(self.request_new_point)
         self.ui.remove_point_tb.clicked.connect(self.remove_point)
-        self.update_threshold_s.connect(self.controlWo.update_threshold_value)
+        self.update_threshold_s.connect(self.core.set_threshold)
         self.ui.load_align_layer_tb.clicked.connect(lambda: self.load_align_file("Load Align File", align_extensions))
 
         self.ui.flip_horizontally_tb.setChecked(self.app_settings.flip_horizontal_selected)
         self.ui.flip_horizontally_tb.clicked.connect(
-            lambda: self.controlWo.flip_align_layer_horizontally(self.ui.flip_horizontally_tb.isChecked())
+            lambda: self.core.flip_align_layer_horizontally(self.ui.flip_horizontally_tb.isChecked())
         )
         self.ui.flip_vertically_tb.setChecked(self.app_settings.flip_vertical_selected)
         self.ui.flip_vertically_tb.clicked.connect(
-            lambda: self.controlWo.flip_align_layer_vertically(self.ui.flip_vertically_tb.isChecked())
+            lambda: self.core.flip_align_layer_vertically(self.ui.flip_vertically_tb.isChecked())
         )
-        self.request_new_alignment_point_coords_s.connect(self.controlWo.add_new_align_point)
-        self.remove_point_rows.connect(self.controlWo.remove_align_points)
+        self.request_new_alignment_point_coords_s.connect(self.core.add_align_point)
+        self.remove_point_rows.connect(self.core.remove_align_points)
 
         self.ui.tool_or_camera_tb.setChecked(self.app_settings.camera_selected_or_tool)
         self.update_tool_or_camera()
         self.ui.tool_or_camera_tb.clicked.connect(self.update_tool_or_camera)
 
-        self.controlWo.update_camera_image_s.connect(self.update_camera_image)
-        self.controlWo.update_camera_list_s.connect(self.update_camera_list)
+        self.core.update_camera_image_s.connect(self.update_camera_image)
+        self.core.update_camera_list_s.connect(self.update_camera_list)
         self.ui.camera_list_cb.currentIndexChanged.connect(
-            lambda: self.controlWo.update_camera_selected(self.ui.camera_list_cb.currentIndex())
+            lambda: self.core.select_camera(self.ui.camera_list_cb.currentIndex())
         )
-        self.controlWo.refresh_camera_list()
+        self.core.refresh_camera_list()
 
-        self.controlWo.update_align_points_s.connect(self.update_alignment_points_list)
+        self.core.update_align_points_s.connect(self.update_alignment_points_list)
         self.camera_zoom_cb_init()
         self.ui.camera_zoom_cb.currentIndexChanged.connect(
             lambda: self.update_zoom_value(int(self.ui.camera_zoom_cb.currentText()[:-1]))
         )
 
         self.ui.camera_la.mouse_wheel_up_or_down_s.connect(self.update_camera_zoom)
-        self.update_zoom_value_s.connect(self.controlWo.update_camera_zoom_value)
+        self.update_zoom_value_s.connect(self.core.set_camera_zoom)
 
         self.ui.camera_rotation_dsb.setValue(self.app_settings.camera_rotation_angle)
-        self.ui.camera_rotation_dsb.valueChanged.connect(self.controlWo.set_camera_rotation)
+        self.ui.camera_rotation_dsb.valueChanged.connect(self.core.set_camera_rotation)
 
         self.ui.flip_cam_h_chb.setChecked(self.app_settings.camera_flip_h)
-        self.ui.flip_cam_h_chb.toggled.connect(self.controlWo.set_camera_flip_h)
+        self.ui.flip_cam_h_chb.toggled.connect(self.core.set_camera_flip_h)
 
         self.ui.flip_cam_v_chb.setChecked(self.app_settings.camera_flip_v)
-        self.ui.flip_cam_v_chb.toggled.connect(self.controlWo.set_camera_flip_v)
+        self.ui.flip_cam_v_chb.toggled.connect(self.core.set_camera_flip_v)
 
     def camera_zoom_cb_init(self):
         self.ui.camera_zoom_cb.clear()
@@ -128,8 +129,10 @@ class UiAlignTab(QObject):
         row_indexes = [x.row() for x in sel_rows]
         self.remove_point_rows.emit(row_indexes)
 
-    @Slot(QPixmap)
-    def update_camera_image(self, pixmap):
+    @Slot(object)
+    def update_camera_image(self, frame):
+        """Show a camera frame (an RGB numpy array); None clears the picture."""
+        pixmap = QPixmap() if frame is None else QPixmap.fromImage(qimage2ndarray.array2qimage(frame))
         if not pixmap.isNull():
             scaled_frame = pixmap.scaled(self.ui.camera_la.width(), 1000, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             self.ui.camera_la.setPixmap(scaled_frame)

@@ -9,15 +9,12 @@ import logging.handlers
 import os
 import platform
 import sys
-from queue import Queue
-from typing import Any
 
-from controller.controller_manager import ControllerWorker
+from core import AntFarmCore
 from executable_path_checker import ExecutablePathChecker
 from log_manager import FileLogHandler, LogHandler
-from PySide6.QtCore import QDeadlineTimer, QMetaObject, QResource, Qt, QThread
+from PySide6.QtCore import QResource
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
-from serial_manager import SerialWorker
 from settings_manager.settings_manager import SettingsHandler
 from style_manager import StyleManager
 from ui_manager.ui_manager import UiManager
@@ -55,9 +52,6 @@ logger = logging.getLogger(__name__)
 
 
 class MainWindow(QMainWindow, Ui_MainWindow):
-    serialRxQu: Queue[Any] = Queue()  # serial FIFO RX Queue
-    serialTxQu: Queue[Any] = Queue()  # serial FIFO TX Queue
-    THREAD_STOP_TIMEOUT_MS = 3000  # shared by the threads, more than a blocking serial write (1 s)
     stopping_for_close = False  # a job is being stopped, the window closes when it has ended
     job_stopped_for_close = False  # the next close follows that stop, without asking again
 
@@ -79,27 +73,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.settings = SettingsHandler(self)
         self.settings.read_all_settings()
 
-        # Control Worker Thread, started as soon as the thread pool is started.
-        self.control_thread = QThread(self)
-        self.control_thread.setObjectName("control_T")
-        self.controlWo = ControllerWorker(self.serialRxQu, self.serialTxQu, self.settings)
-        self.controlWo.moveToThread(self.control_thread)
-        self.controlWo.init_timers()
-        # Timers can only be stopped from their own thread: the control thread stops its own ones
-        # right before it finishes (finished is emitted from that thread).
-        self.control_thread.finished.connect(self.controlWo.stop_timers, Qt.DirectConnection)
-        self.control_thread.start()
-        self.controlWo.stop_done_s.connect(self.close_after_stop)
+        # The machine side: controller and serial workers in their own threads.
+        self.core = AntFarmCore(self.settings, parent=self)
+        self.core.stop_done_s.connect(self.close_after_stop)
+        self.core.start()
 
-        # Serial Worker Thread.
-        self.serial_thread = QThread(self)
-        self.serial_thread.setObjectName("serial_T")
-        self.serialWo = SerialWorker(self.serialRxQu, self.serialTxQu)
-        self.serialWo.moveToThread(self.serial_thread)
-        self.serial_thread.start()
-
-        # Important: this call should be after the thread creations.
-        self.ui_manager = UiManager(self, self.ui, self.controlWo, self.serialWo, self.settings, self.style_manager)
+        # Important: this call should be after the threads are started.
+        self.ui_manager = UiManager(self, self.ui, self.core, self.settings, self.style_manager)
 
     def closeEvent(self, event):
         """Before closing the application stop all threads and return ok code."""
@@ -183,7 +163,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.stopping_for_close = True
         self.setEnabled(False)
         self.statusBar().showMessage("Stopping the job…")
-        QMetaObject.invokeMethod(self.controlWo, "stop_job_for_close", Qt.QueuedConnection)
+        self.core.stop_job_for_close()
 
     def close_after_stop(self) -> None:
         """Close the window once the job stopped by ``stop_job_then_close`` has ended."""
@@ -196,24 +176,10 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.close()
 
     def stop_threads(self) -> None:
-        """Close the serial port and stop the worker threads, waiting for them up to a shared deadline.
-
-        ``quit()`` does not interrupt a slot that is running: the thread stops when the slot returns. A
-        thread still running at the deadline is logged and left behind rather than terminated, which could
-        leave the serial port or Qt in a broken state.
-        """
+        """Close the serial port and stop the worker threads (``AntFarmCore.shutdown``)."""
         logger.info("Stopping threads")
         self.ui.camera_list_cb.setCurrentIndex(0)  # Select NO CAMERA before closing
-        QMetaObject.invokeMethod(self.serialWo, "close_port", Qt.BlockingQueuedConnection)
-        self.controlWo.stop_timers()  # the timers of the GUI thread
-        self.serial_thread.quit()
-        self.control_thread.quit()
-        deadline = QDeadlineTimer(self.THREAD_STOP_TIMEOUT_MS)
-        for name, thread in (("Serial", self.serial_thread), ("Control", self.control_thread)):
-            if thread.wait(deadline):
-                logger.info(f"{name} thread stopped")
-            else:
-                logger.warning(f"{name} thread still running {self.THREAD_STOP_TIMEOUT_MS} ms after the close")
+        self.core.shutdown()
 
 
 def main(local_path=""):

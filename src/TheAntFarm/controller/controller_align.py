@@ -2,7 +2,6 @@ import logging
 import os.path
 import traceback
 
-import qimage2ndarray
 from double_side_manager import DoubleSideManager
 from PySide6.QtCore import QObject
 from shape_core import DrillGcodeConverter, PcbObj
@@ -96,12 +95,11 @@ class AlignController(QObject):
         return self.double_side_manager.update_camera(index)
 
     def camera_new_frame(self, zoom=1):
+        """The camera frame with the detected holes drawn, as an RGB numpy array, or None without a frame."""
         frame = self.double_side_manager.get_webcam_frame()
-        image = None
-        if frame is not None:
-            frame = self.double_side_manager.detect_holes(frame, self.threshold_value, zoom_f=zoom)
-            image = qimage2ndarray.array2qimage(frame)
-        return image
+        if frame is None:
+            return None
+        return self.double_side_manager.detect_holes(frame, self.threshold_value, zoom_f=zoom)
 
     def add_new_align_point(self, geom_point, working_position_point):
         if geom_point is not None and working_position_point is not None:

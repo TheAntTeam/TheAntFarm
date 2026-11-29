@@ -51,7 +51,7 @@ class UiControlTab(QObject):
         "This warning can be turned off with Warn If Not Homed, in the Tool Change Procedure of the machine settings."
     )
 
-    def __init__(self, ui, control_worker, serial_worker, ctrl_layer, settings, style_manager=None):
+    def __init__(self, ui, core, ctrl_layer, settings, style_manager=None):
         """
         Initialize ui elements of Control tab and connect signals coming and going to other classes/workers.
 
@@ -59,10 +59,8 @@ class UiControlTab(QObject):
         ----------
         ui: Ui_MainWindow
             User interface object. Contains all user interface's children objects.
-        control_worker: ControllerWorker
-            Control thread worker object.
-        serial_worker: SerialWorker
-            Serial thread worker object.
+        core: AntFarmCore
+            The machine side: commands, events and state.
         ctrl_layer: VisualLayer
             VisualLayer object that contain the openGL canvas.
         settings: SettingsHandler
@@ -72,8 +70,7 @@ class UiControlTab(QObject):
         """
         super(UiControlTab, self).__init__()
         self.ui = ui
-        self.controlWo = control_worker
-        self.serialWo = serial_worker
+        self.core = core
         self.ctrl_layer = ctrl_layer
         self.app_settings = settings.app_settings
         self.gcf_settings = settings.gcf_settings
@@ -86,37 +83,28 @@ class UiControlTab(QObject):
         self.serial_connection_status = False
         self.serial_ports_name_ls = []
         self.serial_ports_baudrate_ls = []
-        self.ui_serial_send_s.connect(self.controlWo.execute_gcode_cmd)
-        self.ui_serial_open_s.connect(self.serialWo.open_port)
-        self.ui_serial_close_s.connect(self.serialWo.close_port)
-        self.controlWo.reset_controller_status_s.connect(self.controlWo.reset_dro_status_updated)
-        self.controlWo.update_status_s.connect(self.update_status)
-        self.controlWo.touched_probe_s.connect(self.touched_probe)
-        self.controlWo.update_probe_s.connect(self.update_probe)
-        self.controlWo.send_abl_s.connect(self.controlWo.cmd_auto_bed_levelling)
-        self.controlWo.update_bbox_s.connect(self.update_bbox)
-        self.controlWo.update_console_text_s.connect(self.update_console_text)
-        self.controlWo.update_file_progress_s.connect(self.update_progress_bar)
+        self.ui_serial_send_s.connect(self.core.send_command)
+        self.ui_serial_open_s.connect(self.core.open_port)
+        self.ui_serial_close_s.connect(self.core.close_port)
+        self.core.update_status_s.connect(self.update_status)
+        self.core.touched_probe_s.connect(self.touched_probe)
+        self.core.update_probe_s.connect(self.update_probe)
+        self.core.update_bbox_s.connect(self.update_bbox)
+        self.core.update_console_text_s.connect(self.update_console_text)
+        self.core.update_file_progress_s.connect(self.update_progress_bar)
 
-        self.send_gcode_s.connect(self.controlWo.send_gcode_file)
-        self.stop_gcode_s.connect(self.controlWo.stop_gcode_file)
-        self.pause_resume_gcode_s.connect(self.controlWo.pause_resume)
-        self.resume_rejected_line_s.connect(self.controlWo.resume_after_rejected_line)
-        self.controlWo.line_rejected_s.connect(self.show_rejected_line_prompt)
+        self.send_gcode_s.connect(self.core.start_job)
+        self.stop_gcode_s.connect(self.core.stop_job)
+        self.pause_resume_gcode_s.connect(self.core.pause_resume)
+        self.resume_rejected_line_s.connect(self.core.resume_after_rejected_line)
+        self.core.line_rejected_s.connect(self.show_rejected_line_prompt)
 
-        # From Controller Manager to Serial Manager
-        self.controlWo.gcode_vectorized_s.connect(self.enable_gcode_cb)
-        self.controlWo.serial_send_s.connect(self.serialWo.send)
-        self.controlWo.serial_tx_available_s.connect(self.serialWo.send_from_queue)
+        self.core.gcode_vectorized_s.connect(self.enable_gcode_cb)
 
-        # From Serial Manager to UI Manager
-        self.serialWo.get_port_list_s.connect(self.get_ports_and_bauds)
-        self.serialWo.open_port_s.connect(self.act_on_connection)
-        self.serialWo.close_for_error_s.connect(self.close_for_error)
-        self.serialWo.update_console_text_s.connect(self.update_console_text)
-
-        # From Serial Manager to Control Manager
-        self.serialWo.rx_queue_not_empty_s.connect(self.controlWo.parse_rx_queue)
+        # Serial link (the serial messages for the console come with update_console_text_s)
+        self.core.get_port_list_s.connect(self.get_ports_and_bauds)
+        self.core.open_port_s.connect(self.act_on_connection)
+        self.core.close_for_error_s.connect(self.close_for_error)
 
         self.ui.open_gcode_tb.clicked.connect(self.open_gcode_files)
 
@@ -188,9 +176,9 @@ class UiControlTab(QObject):
         self.ui.probe_pb.clicked.connect(self.handle_probe_cmd)
         self.ui.ABL_pb.clicked.connect(self.handle_auto_bed_levelling)
         self.ui.abl_active_chb.stateChanged.connect(
-            lambda: self.controlWo.set_abl_active(self.ui.abl_active_chb.isChecked())
+            lambda: self.core.set_abl_active(self.ui.abl_active_chb.isChecked())
         )
-        self.ui.get_bbox_pb.clicked.connect(self.controlWo.get_boundary_box)
+        self.ui.get_bbox_pb.clicked.connect(self.core.request_bbox)
         self.ui.x_min_dsb.valueChanged.connect(self.update_bbox_x_steps)
         self.ui.x_max_dsb.valueChanged.connect(self.update_bbox_x_steps)
         self.ui.x_num_step_sb.valueChanged.connect(self.update_bbox_x_num_steps)
@@ -222,26 +210,26 @@ class UiControlTab(QObject):
 
         self.ui.upload_temp_tb.clicked.connect(self.update_temporary_gcode_files)
         self.ui.remove_gcode_tb.clicked.connect(self.remove_gcode_files)
-        self.remove_gcode_s.connect(self.controlWo.remove_gcode)
+        self.remove_gcode_s.connect(self.core.remove_gcode)
 
         self.gcode_rb_group = QButtonGroup()
         self.gcode_rb_group.setExclusive(True)
 
-        self.controller_connected_s.connect(lambda connected: self.controlWo.on_controller_connection(connected))
+        self.controller_connected_s.connect(lambda connected: self.core.set_connected(connected))
         self.ui.play_tb.clicked.connect(self.play_send_file)
         self.ui.stop_tb.clicked.connect(self.stop_send_file)
         self.ui.pause_resume_tb.clicked.connect(self.pause_resume)
-        self.controlWo.stop_send_s.connect(self.stop_send_file)
-        self.controlWo.stop_done_s.connect(self.end_stop)
+        self.core.stop_send_s.connect(self.stop_send_file)
+        self.core.stop_done_s.connect(self.end_stop)
 
-        self.precalc_gcode_s.connect(self.controlWo.vectorize_new_gcode_file)
-        self.select_gcode_s.connect(self.controlWo.select_active_gcode)
-        self.controlWo.update_gcode_s.connect(self.visualize_gcode)
+        self.precalc_gcode_s.connect(self.core.load_gcode)
+        self.select_gcode_s.connect(self.core.select_gcode)
+        self.core.update_gcode_s.connect(self.visualize_gcode)
 
-        self.ui_send_cmd_s.connect(self.controlWo.execute_user_interface_cmd)
+        self.ui_send_cmd_s.connect(self.core.machine_command)
 
         self.init_overrides()
-        self.override_s.connect(self.controlWo.set_override)
+        self.override_s.connect(self.core.set_override)
 
         self.init_xy_jog_step_value()
         self.init_z_jog_step_value()
@@ -301,7 +289,7 @@ class UiControlTab(QObject):
 
     def _job_area_text(self, gcode_path: str) -> Optional[str]:
         """The area covered by a G-code file, one axis per line, or None when it is not known."""
-        bbox = self.controlWo.get_gcode_bbox(gcode_path)
+        bbox = self.core.gcode_bbox(gcode_path)
         if bbox is None:
             return None
         return "\n".join(
@@ -381,7 +369,7 @@ class UiControlTab(QObject):
     @Slot(bool, float)
     def apply_simulator_settings(self, enabled: bool, speed: float) -> None:
         """Pass the GRBL simulator settings to the serial worker and refresh the port list."""
-        self.serialWo.set_simulator_s.emit(enabled, speed)
+        self.core.set_simulator(enabled, speed)
         self.handle_refresh_button()
 
     @Slot(Od)
@@ -655,7 +643,7 @@ class UiControlTab(QObject):
                     new_rb.toggled.connect(lambda *args, index=index: self.gcode_item_selected(index))
                 else:
                     if self.ui.gcode_tw.cellWidget(elem_row, 1).isChecked():
-                        tag, ov = self.controlWo.get_gcode_data(elem)
+                        tag, ov = self.core.gcode_data(elem)
                         self.visualize_gcode(tag, ov, visible=True, redraw=True)
 
                 self.precalc_gcode_s.emit(elem)
@@ -681,7 +669,7 @@ class UiControlTab(QObject):
                 if self.serial_connection_status:
                     self.ui.play_tb.setEnabled(True)
             else:
-                tag, ov = self.controlWo.get_gcode_data(gcode_path)
+                tag, ov = self.core.gcode_data(gcode_path)
                 self.visualize_gcode(tag, ov, visible=False)
 
     def update_temporary_gcode_files(self):
@@ -706,7 +694,7 @@ class UiControlTab(QObject):
         rows = set([x.row() for x in self.ui.gcode_tw.selectedIndexes()])
         for row in sorted(rows, reverse=True):
             gcode_path = self.ui.gcode_tw.cellWidget(row, 0).toolTip()
-            tag, _ = self.controlWo.get_gcode_data(gcode_path)
+            tag, _ = self.core.gcode_data(gcode_path)
             self.remove_gcode_s.emit(gcode_path)
             self.ctrl_layer.remove_gcode(tag)
             self.ui.gcode_tw.removeRow(row)
@@ -895,7 +883,7 @@ class UiControlTab(QObject):
 
     def handle_refresh_button(self):
         """Get list of serial ports available."""
-        self.serialWo.refresh_port_list_s.emit()
+        self.core.refresh_ports()
 
     def handle_connect_button(self):
         """Connect/Disconnect button opens/closes the selected serial port and
@@ -922,7 +910,7 @@ class UiControlTab(QObject):
     def act_on_connection(self, connection_status):
         if connection_status:
             self.serial_connection_status = True
-            self.controlWo.reset_controller_status_s.emit()
+            self.core.reset_status()
             self.ui.connect_pb.setText("Disconnect")
             self.enable_connection_elements(connected=True)
             self.ui.soft_reset_tb.setEnabled(True)
@@ -941,7 +929,7 @@ class UiControlTab(QObject):
 
     def act_on_disconnection(self):
         self.close_rejected_line_prompt()
-        self.controlWo.reset_controller_status_s.emit()
+        self.core.reset_status()
         self.serial_connection_status = False
         self.ui.connect_pb.setText("Connect")
         self.enable_connection_elements(connected=False)
@@ -976,12 +964,12 @@ class UiControlTab(QObject):
         if not self._confirm_tool_change():
             return
         logger.debug("Tool change")
-        self.controlWo.send_tool_change_s.emit()
+        self.core.start_tool_change()
         self.disable_during_send()
 
     def _confirm_tool_change(self) -> bool:
         """Ask before a tool change; a machine not homed since the connection is always asked, with a warning."""
-        if self.machine_settings.tool_change_homing_warning and not self.controlWo.homed:
+        if self.machine_settings.tool_change_homing_warning and not self.core.homed:
             return self._confirm(
                 "Tool change",
                 "The machine has not been homed since the connection. Start the tool change anyway?",
@@ -1238,12 +1226,12 @@ class UiControlTab(QObject):
         logger.debug("Probe Command")
         self.ui.probe_led_la.set_led_color("yellow")
         probe_z_min = self.ui.z_min_dsb.value()
-        self.controlWo.cmd_probe(probe_z_min)
+        self.core.probe(probe_z_min)
 
     def handle_auto_bed_levelling(self):
         logger.debug("Auto Bed Levelling Command")
         bbox_t, steps_t = self.get_abl_inputs()
-        self.controlWo.send_abl_s.emit(bbox_t, steps_t)
+        self.core.auto_bed_levelling(bbox_t, steps_t)
 
     @Slot(float, str)
     def update_progress_bar(self, prog_percentage, elapsed_time):

@@ -27,10 +27,10 @@ class UiCreateJobLayerTab(QObject):
 
     DEFAULT_DRILL_BIT_DIAMETER = 0.8
 
-    def __init__(self, ui, control_wo, vis_layer, lay_tags, lay_names, jobs_settings):
+    def __init__(self, ui, core, vis_layer, lay_tags, lay_names, jobs_settings):
         super(UiCreateJobLayerTab, self).__init__()
         self.ui = ui
-        self.control_wo = control_wo
+        self.core = core
         self.vis_layer = vis_layer
         self.lay_tags = lay_tags
         self.lay_names = lay_names
@@ -53,8 +53,8 @@ class UiCreateJobLayerTab(QObject):
         self.ui.profile_generate_job_pb.clicked.connect(self.generate_profile_path)
         self.ui.drill_generate_job_pb.clicked.connect(self.generate_drill_path)
 
-        self.generate_path_s.connect(self.control_wo.generate_new_path)
-        self.control_wo.update_path_s.connect(self.add_new_path)
+        self.generate_path_s.connect(self.core.generate_path)
+        self.core.update_path_s.connect(self.add_new_path)
 
         self.ui.drill_generate_job_pb.setEnabled(self.ui.drill_tw.rowCount())  # Disable drill generate pb if no bits.
 

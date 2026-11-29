@@ -21,11 +21,11 @@ def ui_tab(qapp):
     ui_tab.ui.wpos_z_l.text.return_value = "3.000"
     ui_tab.ui.status_l.text.return_value = "Idle"
     ui_tab.ui.gcode_tw.cellWidget.return_value.toolTip.return_value = "/jobs/top_gerber.gcode"
-    ui_tab.controlWo = Mock()
-    ui_tab.controlWo.get_gcode_bbox.return_value = BBOX
+    ui_tab.core = Mock()
+    ui_tab.core.gcode_bbox.return_value = BBOX
     ui_tab.app_settings = Mock(confirm_play=True, confirm_homing=True, confirm_tool_change=True, confirm_zero=True)
     ui_tab.machine_settings = Mock(tool_change_homing_warning=True)
-    ui_tab.controlWo.homed = True
+    ui_tab.core.homed = True
     ui_tab.job_running = False
     ui_tab.serial_connection_status = True
     ui_tab.get_selected_file = Mock(return_value=0)
@@ -100,7 +100,7 @@ class TestPlay:
         assert ui_tab.job_running is False
 
     def test_an_unknown_area_is_left_out(self, ui_tab):
-        ui_tab.controlWo.get_gcode_bbox.return_value = None
+        ui_tab.core.gcode_bbox.return_value = None
 
         ui_tab.play_send_file()
 
@@ -146,7 +146,7 @@ class TestHomingAndToolChange:
     def test_confirmed_tool_change_starts(self, ui_tab):
         ui_tab.handle_tool_change_start()
 
-        ui_tab.controlWo.send_tool_change_s.emit.assert_called_once_with()
+        ui_tab.core.start_tool_change.assert_called_once_with()
         assert ui_tab.job_running is True
 
     def test_declined_tool_change_does_not_start(self, ui_tab):
@@ -154,7 +154,7 @@ class TestHomingAndToolChange:
 
         ui_tab.handle_tool_change_start()
 
-        ui_tab.controlWo.send_tool_change_s.emit.assert_not_called()
+        ui_tab.core.start_tool_change.assert_not_called()
         assert ui_tab.job_running is False
 
     def test_the_setting_turns_the_homing_question_off(self, ui_tab):
@@ -171,7 +171,7 @@ class TestHomingAndToolChange:
         ui_tab.handle_tool_change_start()
 
         ui_tab._confirm.assert_not_called()
-        ui_tab.controlWo.send_tool_change_s.emit.assert_called_once_with()
+        ui_tab.core.start_tool_change.assert_called_once_with()
 
     @pytest.mark.parametrize("handler", ["handle_homing", "handle_tool_change_start"])
     def test_the_question_says_it_can_be_turned_off(self, ui_tab, handler):
@@ -183,7 +183,7 @@ class TestHomingAndToolChange:
 class TestToolChangeWithoutHoming:
     @pytest.fixture(autouse=True)
     def not_homed(self, ui_tab):
-        ui_tab.controlWo.homed = False
+        ui_tab.core.homed = False
 
     def test_the_question_warns_about_the_homing(self, ui_tab):
         ui_tab.handle_tool_change_start()
@@ -196,7 +196,7 @@ class TestToolChangeWithoutHoming:
     def test_confirming_starts_the_tool_change(self, ui_tab):
         ui_tab.handle_tool_change_start()
 
-        ui_tab.controlWo.send_tool_change_s.emit.assert_called_once_with()
+        ui_tab.core.start_tool_change.assert_called_once_with()
         assert ui_tab.job_running is True
 
     def test_declining_does_not_start_it(self, ui_tab):
@@ -204,7 +204,7 @@ class TestToolChangeWithoutHoming:
 
         ui_tab.handle_tool_change_start()
 
-        ui_tab.controlWo.send_tool_change_s.emit.assert_not_called()
+        ui_tab.core.start_tool_change.assert_not_called()
         assert ui_tab.job_running is False
 
     def test_the_warning_is_asked_also_without_the_tool_change_question(self, ui_tab):
@@ -235,10 +235,10 @@ class TestToolChangeWithoutHoming:
         ui_tab.handle_tool_change_start()
 
         ui_tab._confirm.assert_not_called()
-        ui_tab.controlWo.send_tool_change_s.emit.assert_called_once_with()
+        ui_tab.core.start_tool_change.assert_called_once_with()
 
     def test_a_homed_machine_gets_the_usual_question(self, ui_tab):
-        ui_tab.controlWo.homed = True
+        ui_tab.core.homed = True
 
         ui_tab.handle_tool_change_start()
 

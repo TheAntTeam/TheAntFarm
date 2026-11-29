@@ -110,7 +110,7 @@ class TestMainWindowFontSizes:
     def _main_window(system):
         from TheAntFarm.the_ant_farm import MainWindow
 
-        managers = ("SettingsHandler", "ControllerWorker", "SerialWorker", "UiManager", "QThread")
+        managers = ("SettingsHandler", "AntFarmCore", "UiManager")
         patches = [patch(f"TheAntFarm.the_ant_farm.{name}") for name in managers]
         for started in patches:
             started.start()

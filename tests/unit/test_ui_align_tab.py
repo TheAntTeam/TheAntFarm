@@ -48,27 +48,32 @@ class TestRemovePoint:
 
 
 class TestUpdateCameraImage:
-    def test_update_camera_image_valid(self):
-        mock_main_win = MagicMock()
-        mock_pixmap = MagicMock()
-        mock_pixmap.isNull.return_value = False
+    """The worker sends a numpy RGB frame; the tab builds the pixmap in the GUI thread."""
+
+    def _tab(self):
         from TheAntFarm.ui_manager.ui_align_tab import UiAlignTab
 
         ui = UiAlignTab.__new__(UiAlignTab)
-        ui.ui = mock_main_win.ui
-        ui.update_camera_image(mock_pixmap)
-        mock_main_win.ui.camera_la.setPixmap.assert_called()
+        ui.ui = MagicMock()
+        ui.ui.camera_la.width.return_value = 60
+        return ui
 
-    def test_update_camera_image_null(self):
-        mock_main_win = MagicMock()
-        mock_pixmap = MagicMock()
-        mock_pixmap.isNull.return_value = True
-        from TheAntFarm.ui_manager.ui_align_tab import UiAlignTab
+    def test_a_frame_is_shown(self, qapp):
+        import numpy as np
 
-        ui = UiAlignTab.__new__(UiAlignTab)
-        ui.ui = mock_main_win.ui
-        ui.update_camera_image(mock_pixmap)
-        mock_main_win.ui.camera_la.clear.assert_called()
+        ui = self._tab()
+        ui.update_camera_image(np.zeros((40, 60, 3), dtype=np.uint8))
+
+        pixmap = ui.ui.camera_la.setPixmap.call_args.args[0]
+        assert (pixmap.width(), pixmap.height()) == (60, 40)
+        ui.ui.camera_la.clear.assert_not_called()
+
+    def test_no_frame_clears_the_picture(self, qapp):
+        ui = self._tab()
+        ui.update_camera_image(None)
+
+        ui.ui.camera_la.clear.assert_called_once_with()
+        ui.ui.camera_la.setPixmap.assert_not_called()
 
 
 class TestUpdateToolOrCamera:

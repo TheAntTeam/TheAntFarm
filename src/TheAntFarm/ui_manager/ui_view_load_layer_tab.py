@@ -13,11 +13,11 @@ class UiViewLoadLayerTab(QObject):
 
     load_layer_s = Signal(str, str)
 
-    def __init__(self, main_win, control_worker, vis_layer, lay_tags, lay_names, app_settings):
+    def __init__(self, main_win, core, vis_layer, lay_tags, lay_names, app_settings):
         super(UiViewLoadLayerTab, self).__init__()
         self.main_win = main_win
         self.ui = main_win.ui
-        self.controlWo = control_worker
+        self.core = core
         self.vis_layer = vis_layer
         self.lay_tags = lay_tags
         self.lay_names = lay_names
@@ -46,8 +46,8 @@ class UiViewLoadLayerTab(QObject):
         self.ui.bottom_view_pb.clicked.connect(self.vis_layer.bottom_view)
 
         # Load Layer TAB related controls.
-        self.load_layer_s.connect(self.controlWo.load_new_layer)
-        self.controlWo.update_layer_s.connect(self.visualize_new_layer)
+        self.load_layer_s.connect(self.core.load_layer)
+        self.core.update_layer_s.connect(self.visualize_new_layer)
         gerber_extensions = "Gerber (*.gbr *.GBR *.gbl *.GBL *.gtl *.GTL)"
         excellon_extensions = "Excellon (*.xln *.XLN *.drl *.DRL)"
         self.ui.top_load_pb.clicked.connect(

@@ -136,7 +136,7 @@ class TestGrblSimulatorSettings:
         from TheAntFarm.ui_manager.ui_control_tab import UiControlTab
 
         ui_tab = UiControlTab.__new__(UiControlTab)
-        ui_tab.serialWo = Mock()
+        ui_tab.core = Mock()
         ui_tab.app_settings = Mock(grbl_simulator_enabled=enabled, grbl_simulator_speed=speed)
         return ui_tab
 
@@ -145,16 +145,16 @@ class TestGrblSimulatorSettings:
 
         ui_tab.init_serial_port_cb()
 
-        ui_tab.serialWo.set_simulator_s.emit.assert_called_once_with(True, 4.0)
-        ui_tab.serialWo.refresh_port_list_s.emit.assert_called_once_with()
+        ui_tab.core.set_simulator.assert_called_once_with(True, 4.0)
+        ui_tab.core.refresh_ports.assert_called_once_with()
 
     def test_new_settings_refresh_the_port_list(self):
         ui_tab = self._tab()
 
         ui_tab.apply_simulator_settings(False, 2.0)
 
-        ui_tab.serialWo.set_simulator_s.emit.assert_called_once_with(False, 2.0)
-        ui_tab.serialWo.refresh_port_list_s.emit.assert_called_once_with()
+        ui_tab.core.set_simulator.assert_called_once_with(False, 2.0)
+        ui_tab.core.refresh_ports.assert_called_once_with()
 
 
 class TestRejectedLinePrompt:
@@ -391,7 +391,7 @@ class TestSerialRow:
         ui_tab = UiControlTab.__new__(UiControlTab)
         QObject.__init__(ui_tab)
         ui_tab.ui = Mock()
-        ui_tab.controlWo = Mock()
+        ui_tab.core = Mock()
         ui_tab.ctrl_layer = Mock()
         ui_tab.is_gcode_rb_selected = Mock(return_value=False)
         ui_tab.enable_control_jog_elements = Mock()
@@ -455,7 +455,7 @@ class TestJobRunning:
 
         ui_tab = UiControlTab.__new__(UiControlTab)
         ui_tab.ui = Mock()
-        ui_tab.controlWo = Mock()
+        ui_tab.core = Mock()
         ui_tab.job_running = False
         ui_tab.serial_connection_status = True
         ui_tab.get_selected_file = Mock(return_value=0)
