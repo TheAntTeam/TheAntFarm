@@ -36,6 +36,7 @@ EVENTS = (
     "line_rejected_s",
     "stop_send_s",
     "stop_done_s",
+    "report_status_report_s",
     "homed_changed_s",
     "firmware_changed_s",
     "get_port_list_s",
@@ -97,6 +98,12 @@ COMMANDS: Dict[str, Tuple[Callable[[Any], bool], ...]] = {
     "open_port": (_is_str, _is_int),
     "close_port": (),
     "set_simulator": (_is_bool, _is_number),
+    # What the desktop window needs beyond the pendant
+    "stop_job_for_close": (),
+    "start_tool_change": (),
+    "auto_bed_levelling": (_is_list, _is_list),  # bounding box (6 numbers), steps (2 numbers)
+    "set_abl_active": (_is_bool,),
+    "set_align_active": (_is_bool, _is_list),  # alignment points measured with the window's camera
 }
 PATH_COMMANDS = ("start_job", "load_gcode", "select_gcode", "remove_gcode")  # their path is on the daemon
 

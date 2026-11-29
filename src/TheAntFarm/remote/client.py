@@ -30,6 +30,7 @@ class RemoteCore(QObject):
     line_rejected_s = Signal(str, str, int)
     stop_send_s = Signal()
     stop_done_s = Signal()
+    report_status_report_s = Signal(object)
     homed_changed_s = Signal(bool)
     firmware_changed_s = Signal(str)
     get_port_list_s = Signal(list, list)
@@ -186,7 +187,7 @@ class RemoteCore(QObject):
             return
         if name == "gcode_vectorized_s":
             args = [self._to_local.get(args[0], args[0])]
-        elif name == "update_status_s":
+        elif name in ("update_status_s", "report_status_report_s"):
             args = [OrderedDict(args[0])]
         elif name == "homed_changed_s":
             self._homed = bool(args[0])

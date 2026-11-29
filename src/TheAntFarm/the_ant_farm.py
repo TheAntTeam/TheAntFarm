@@ -55,7 +55,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
     stopping_for_close = False  # a job is being stopped, the window closes when it has ended
     job_stopped_for_close = False  # the next close follows that stop, without asking again
 
-    def __init__(self, local_path="", style_manager=None):
+    def __init__(self, local_path="", style_manager=None, daemon_url=None):
         super(MainWindow, self).__init__()
 
         self.local_path = local_path
@@ -73,8 +73,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.settings = SettingsHandler(self)
         self.settings.read_all_settings()
 
-        # The machine side: controller and serial workers in their own threads.
-        self.core = AntFarmCore(self.settings, parent=self)
+        # The machine side: controller and serial workers in their own threads, or the machine of a daemon
+        # (``--daemon ws://host:port`` or ``daemon_url`` in app_config.ini).
+        url = daemon_url if daemon_url is not None else self.settings.app_settings.daemon_url
+        if isinstance(url, str) and url.strip():
+            from remote.split_core import SplitCore
+
+            self.core = SplitCore(self.settings, url, self.settings.app_settings.daemon_token or None, parent=self)
+        else:
+            self.core = AntFarmCore(self.settings, parent=self)
         self.core.stop_done_s.connect(self.close_after_stop)
         self.core.start()
 
@@ -182,10 +189,18 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.core.shutdown()
 
 
+def daemon_url_from(argv) -> "str | None":
+    """``--daemon ws://host:port`` on the command line, None when absent."""
+    if "--daemon" in argv:
+        index = argv.index("--daemon")
+        return argv[index + 1] if index + 1 < len(argv) else None
+    return None
+
+
 def main(local_path=""):
     app = QApplication(sys.argv)
     style_man = StyleManager(app)
-    window = MainWindow(local_path=local_path, style_manager=style_man)
+    window = MainWindow(local_path=local_path, style_manager=style_man, daemon_url=daemon_url_from(sys.argv))
 
     h = LogHandler(window.ui_manager.update_logging_status)
     h.set_handler_features()

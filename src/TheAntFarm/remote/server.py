@@ -252,6 +252,8 @@ class RemoteServer(QObject):
             self.core.send_command(bytes.fromhex(args[0]))
         elif name == "machine_command":
             self.core.machine_command(args[0], tuple(args[1]))
+        elif name == "auto_bed_levelling":
+            self.core.auto_bed_levelling(tuple(args[0]), tuple(args[1]))
         else:
             if name == "open_port":
                 self._pending_port = args[0]

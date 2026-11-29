@@ -66,6 +66,8 @@ class AppSettingsHandler:
     GRBL_SIMULATOR_SPEED_DEFAULT = 1.0
     SERIAL_BACKEND_DEFAULT = "qt"
     NETWORK_HOSTS_DEFAULT = ""
+    DAEMON_URL_DEFAULT = ""  # ws://host:port: the window drives the machine of an antfarm daemon
+    DAEMON_TOKEN_DEFAULT = ""
     GRBL_SIMULATOR_SPEED_MIN = 0.1
     GRBL_SIMULATOR_SPEED_MAX = 100.0
 
@@ -131,6 +133,8 @@ class AppSettingsHandler:
         self.grbl_simulator_speed = self.GRBL_SIMULATOR_SPEED_DEFAULT
         self.serial_backend = self.SERIAL_BACKEND_DEFAULT
         self.network_hosts = []
+        self.daemon_url = self.DAEMON_URL_DEFAULT
+        self.daemon_token = self.DAEMON_TOKEN_DEFAULT
         self.confirm_play = self.CONFIRM_DEFAULT
         self.confirm_homing = self.CONFIRM_DEFAULT
         self.confirm_tool_change = self.CONFIRM_DEFAULT
@@ -330,6 +334,8 @@ class AppSettingsHandler:
         self.serial_backend = backend if backend in ("qt", "pyserial") else self.SERIAL_BACKEND_DEFAULT
         hosts = app_general.get("network_hosts", self.NETWORK_HOSTS_DEFAULT)
         self.network_hosts = [host.strip() for host in hosts.split(",") if host.strip()]
+        self.daemon_url = app_general.get("daemon_url", self.DAEMON_URL_DEFAULT).strip()
+        self.daemon_token = app_general.get("daemon_token", self.DAEMON_TOKEN_DEFAULT).strip()
 
     def _update_last_serial_port(self) -> None:
         """Take the port and baud rate of the selectors, keeping the saved ones when a selector is empty."""
@@ -378,6 +384,8 @@ class AppSettingsHandler:
             "grbl_simulator_speed": self.GRBL_SIMULATOR_SPEED_DEFAULT,
             "serial_backend": self.SERIAL_BACKEND_DEFAULT,
             "network_hosts": self.NETWORK_HOSTS_DEFAULT,
+            "daemon_url": self.DAEMON_URL_DEFAULT,
+            "daemon_token": self.DAEMON_TOKEN_DEFAULT,
             **{name: self.CONFIRM_DEFAULT for name in self.CONFIRMATIONS},
         }
 
@@ -418,6 +426,8 @@ class AppSettingsHandler:
         app_general["grbl_simulator_speed"] = str(self.grbl_simulator_speed)
         app_general["serial_backend"] = self.serial_backend
         app_general["network_hosts"] = ", ".join(self.network_hosts)
+        app_general["daemon_url"] = self.daemon_url
+        app_general["daemon_token"] = self.daemon_token
         for name in self.CONFIRMATIONS:
             app_general[name] = str(getattr(self, name))
 
@@ -475,6 +485,8 @@ class AppSettingsHandler:
             "grbl_simulator_speed": self.GRBL_SIMULATOR_SPEED_DEFAULT,
             "serial_backend": self.SERIAL_BACKEND_DEFAULT,
             "network_hosts": self.NETWORK_HOSTS_DEFAULT,
+            "daemon_url": self.DAEMON_URL_DEFAULT,
+            "daemon_token": self.DAEMON_TOKEN_DEFAULT,
             **{name: self.CONFIRM_DEFAULT for name in self.CONFIRMATIONS},
         }
 
@@ -510,6 +522,8 @@ class AppSettingsHandler:
         app_general["grbl_simulator_speed"] = str(self.GRBL_SIMULATOR_SPEED_DEFAULT)
         app_general["serial_backend"] = self.SERIAL_BACKEND_DEFAULT
         app_general["network_hosts"] = self.NETWORK_HOSTS_DEFAULT
+        app_general["daemon_url"] = self.DAEMON_URL_DEFAULT
+        app_general["daemon_token"] = self.DAEMON_TOKEN_DEFAULT
         for name in self.CONFIRMATIONS:
             app_general[name] = str(self.CONFIRM_DEFAULT)
 
