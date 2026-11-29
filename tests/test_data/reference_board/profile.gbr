@@ -1,0 +1,13 @@
+G04 Reference board for the G-code reference tests, board outline 30 x 20 mm*
+%FSLAX46Y46*%
+%MOMM*%
+%ADD10C,0.100*%
+%LPD*%
+G01*
+D10*
+X0Y0D02*
+X30000000Y0D01*
+X30000000Y20000000D01*
+X0Y20000000D01*
+X0Y0D01*
+M02*
