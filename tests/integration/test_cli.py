@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+import time
 from argparse import Namespace
 from pathlib import Path
 
@@ -170,6 +171,8 @@ class FakeCore(QObject):
 class TestRunner:
     @pytest.fixture
     def make(self, cli, qapp):
+        runners = []
+
         def make(answers=("y",), **options):
             core = FakeCore()
             args = Namespace(file=str(TOP), baud=115200, simulator=False, yes=False, home=False, verbose=False)
@@ -182,10 +185,30 @@ class TestRunner:
 
             runner = cli._make_runner(core, args, "COM9", ask)
             runner.asked = asked
+            runners.append(runner)
             runner.start()
             return core, runner
 
-        return make
+        yield make
+        # A runner left waiting would time out in a later test: stop its timer.
+        for runner in runners:
+            runner.timeout.stop()
+
+    def test_a_timeout_ends_the_run_but_not_the_event_loop(self, make, qtbot, cli):
+        """The runner announces its end; it never quits the application, whose loops belong to others."""
+        from PySide6.QtCore import QEventLoop, QTimer
+
+        core, runner = make()
+        ended = []
+        runner.finished_s.connect(ended.append)
+        runner.timeout.start(50)  # no answer from the machine
+        loop = QEventLoop()
+        QTimer.singleShot(400, loop.quit)
+        started = time.monotonic()
+        loop.exec()
+
+        assert ended == [cli.EXIT_USAGE]
+        assert time.monotonic() - started >= 0.35  # the loop ran to its own end
 
     def _idle(self, core, state="Idle"):
         core.open_port_s.emit(True)

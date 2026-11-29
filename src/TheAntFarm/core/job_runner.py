@@ -2,15 +2,16 @@
 
 Connect, wait for the machine to be idle (or home it), load and select the file, ask before starting a
 real machine, stream it, pause for the user on a hold (the tool change ends with ``M0``) and stop the way
-the Stop button does, at the end of the file as on any problem. ``code`` holds the outcome; the Qt event
-loop is quit when it is known.
+the Stop button does, at the end of the file as on any problem. ``code`` holds the outcome and
+``finished_s`` announces it; the runner never quits the application itself (``QCoreApplication.quit``
+would end every event loop of the program, not only the caller's).
 """
 
 import os
 import threading
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import QCoreApplication, QObject, QTimer, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
 EXIT_OK = 0
 EXIT_FAILED = 1  # the job did not end well
@@ -21,6 +22,7 @@ class JobRunner(QObject):
     """Connect, get the machine idle, stream the file, stop like the Stop button; quit with a code."""
 
     resume_s = Signal()  # from the thread that waits for Enter
+    finished_s = Signal(int)  # the outcome is known: the caller decides what follows (the CLI quits its loop)
     READY_TIMEOUT_MS = 60000  # connect, get an idle machine and load the file (a large board takes a while)
     HOMING_TIMEOUT_MS = 120000
 
@@ -73,7 +75,7 @@ class JobRunner(QObject):
             if self.opened_link:
                 self.core.close_port()
                 self.core.set_connected(False)
-            QTimer.singleShot(0, QCoreApplication.instance().quit)
+            self.finished_s.emit(code)
 
     def fail(self, message: str) -> None:
         if self.code is None:

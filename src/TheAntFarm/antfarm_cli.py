@@ -174,6 +174,7 @@ def cmd_run(args, ask=input) -> int:
         return _run_remote(args, ask, app)
     core, port = _local_core(args)
     runner = _make_runner(core, args, port, ask)
+    runner.finished_s.connect(lambda code: QTimer.singleShot(0, app.quit))
     QTimer.singleShot(0, runner.start)
     try:
         _run_qt_loop(app, runner.interrupt)
@@ -185,11 +186,13 @@ def cmd_run(args, ask=input) -> int:
 def _run_remote(args, ask, app) -> int:
     """The same job runner, on the core of a daemon: take control, then run as on a local core."""
     from grbl_simulator import SIMULATOR_PORT_NAME
+    from PySide6.QtCore import QTimer
     from remote.client import RemoteCore
 
     core = RemoteCore(args.remote, args.token)
     port = SIMULATOR_PORT_NAME if args.simulator else args.port
     runner = _make_runner(core, args, port, ask)
+    runner.finished_s.connect(lambda code: QTimer.singleShot(0, app.quit))
     outcome = {"code": None}
 
     def give_up(message: str) -> None:
