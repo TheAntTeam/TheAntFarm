@@ -3,6 +3,8 @@
     python antfarm_cli.py generate --top top.gbr --profile outline.gbr --drill holes.drl [--out DIR]
     python antfarm_cli.py run top_gerber.gcode --simulator [--speed 20]
     python antfarm_cli.py run top_gerber.gcode --port <serial_port> [--home]
+    python antfarm_cli.py serve [--host 0.0.0.0] [--listen 8765]
+    python antfarm_cli.py run top_gerber.gcode --remote ws://<host>:8765 [--token T] [--port <serial_port>]
 
 ``generate`` makes the G-code files that the Create Job tab makes, from the job settings of the
 application (``--set top.cut=-0.1`` changes one for this run). ``run`` streams a file through the same
@@ -19,6 +21,7 @@ import logging
 import os
 import signal
 import sys
+from argparse import Namespace
 from typing import Dict, List, Optional
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -126,17 +129,22 @@ def _make_runner(core, args, port: str, ask):
     return JobRunner(core, args, port, ask)
 
 
-def cmd_run(args, ask=input) -> int:
-    from PySide6.QtCore import QCoreApplication, QTimer
+def _run_qt_loop(app, on_interrupt) -> None:
+    """Run the Qt loop; Ctrl+C calls ``on_interrupt`` (a timer lets Python see the signal in the loop)."""
+    from PySide6.QtCore import QTimer
 
-    if not os.path.isfile(args.file):
-        print(f"No such file: {args.file}", file=sys.stderr)
-        return EXIT_USAGE
-    if not args.simulator and not args.port:
-        print("Give --port <port> or --simulator.", file=sys.stderr)
-        return EXIT_USAGE
+    previous = signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, on_interrupt))
+    tick = QTimer()
+    tick.timeout.connect(lambda: None)
+    tick.start(200)
+    try:
+        app.exec()
+    finally:
+        signal.signal(signal.SIGINT, previous)
+        tick.stop()
 
-    app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
+
+def _local_core(args):
     from core import AntFarmCore
     from grbl_simulator import SIMULATOR_PORT_NAME
 
@@ -148,21 +156,106 @@ def cmd_run(args, ask=input) -> int:
     if args.simulator:
         core.set_simulator(True, args.speed)
         port = SIMULATOR_PORT_NAME
-    runner = _make_runner(core, args, port, ask)
+    return core, port
 
-    # Ctrl+C stops the job like the Stop button; a timer lets Python see the signal inside the Qt loop.
-    previous = signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, runner.interrupt))
-    tick = QTimer()
-    tick.timeout.connect(lambda: None)
-    tick.start(200)
+
+def cmd_run(args, ask=input) -> int:
+    from PySide6.QtCore import QCoreApplication, QTimer
+
+    if not os.path.isfile(args.file):
+        print(f"No such file: {args.file}", file=sys.stderr)
+        return EXIT_USAGE
+    if not args.simulator and not args.port and not args.remote:
+        print("Give --port <port>, --simulator or --remote <url>.", file=sys.stderr)
+        return EXIT_USAGE
+
+    app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
+    if args.remote:
+        return _run_remote(args, ask, app)
+    core, port = _local_core(args)
+    runner = _make_runner(core, args, port, ask)
     QTimer.singleShot(0, runner.start)
     try:
-        app.exec()
+        _run_qt_loop(app, runner.interrupt)
     finally:
-        signal.signal(signal.SIGINT, previous)
-        tick.stop()
         core.shutdown()
     return runner.code if runner.code is not None else EXIT_FAILED
+
+
+def _run_remote(args, ask, app) -> int:
+    """The same job runner, on the core of a daemon: take control, then run as on a local core."""
+    from grbl_simulator import SIMULATOR_PORT_NAME
+    from remote.client import RemoteCore
+
+    core = RemoteCore(args.remote, args.token)
+    port = SIMULATOR_PORT_NAME if args.simulator else args.port
+    runner = _make_runner(core, args, port, ask)
+    outcome = {"code": None}
+
+    def give_up(message: str) -> None:
+        print(message, flush=True)
+        if runner.phase in ("running", "stopping"):
+            runner.fail(message)
+        elif runner.code is None and outcome["code"] is None:
+            outcome["code"] = EXIT_USAGE
+            app.quit()
+
+    def on_role(role: str) -> None:
+        if role != "driver":
+            return
+        if not core.link_open and not port:
+            give_up("The daemon has no link to a machine: give --port or --simulator.")
+            return
+        if args.simulator and not core.link_open:
+            core.set_simulator(True, args.speed)
+        runner.start()
+
+    core.ready_s.connect(lambda role: core.take_control())
+    core.role_changed_s.connect(on_role)
+    core.refused_s.connect(give_up)
+    core.failed_s.connect(give_up)
+    print(f"Connecting to the daemon at {args.remote}", flush=True)
+    core.connect_to_daemon()
+    try:
+        _run_qt_loop(app, runner.interrupt)
+    finally:
+        if core.role == "driver":
+            core.release_control()
+        core.failed_s.disconnect(give_up)
+        core.disconnect_from_daemon()
+    if runner.code is not None:
+        return runner.code
+    return outcome["code"] if outcome["code"] is not None else EXIT_FAILED
+
+
+def cmd_serve(args) -> int:
+    import secrets
+
+    from PySide6.QtCore import QCoreApplication
+    from remote.server import RemoteServer
+
+    app = QCoreApplication.instance() or QCoreApplication(sys.argv[:1])
+    loopback = args.host in ("127.0.0.1", "localhost", "::1")
+    token = args.token or (None if loopback else secrets.token_urlsafe(16))
+    core, _ = _local_core(Namespace(data_dir=args.data_dir, port=None, simulator=args.simulator, speed=args.speed))
+    settings_folder = read_settings(args.data_dir).gcf_settings.gcode_folder
+    server = RemoteServer(core, os.path.join(settings_folder, "remote"), token)
+    if not server.listen(args.host, args.listen):
+        print(f"Cannot listen on {args.host}:{args.listen}: {server.tcp.errorString()}", file=sys.stderr)
+        core.shutdown()
+        return EXIT_USAGE
+    print(f"Serving The Ant Farm on ws://{args.host}:{server.port} (state: http://{args.host}:{server.port}/api/state)")
+    if token and not args.token:
+        print(f"Token: {token}")
+    if not loopback:
+        print("Anyone on the network who has the token can move the machine.")
+    sys.stdout.flush()
+    try:
+        _run_qt_loop(app, app.quit)
+    finally:
+        server.close()
+        core.shutdown()
+    return EXIT_OK
 
 
 # --------------------------------------------------------------------------- #
@@ -186,11 +279,21 @@ def build_parser() -> argparse.ArgumentParser:
     target = run.add_mutually_exclusive_group()
     target.add_argument("--port", help="serial port or tcp://host[:port]")
     target.add_argument("--simulator", action="store_true", help="use the GRBL simulator")
+    run.add_argument("--remote", metavar="URL", help="drive the machine of a daemon: ws://host:port")
+    run.add_argument("--token", help="token of the daemon, when it asks for one")
     run.add_argument("--baud", type=int, default=115200)
     run.add_argument("--speed", type=float, default=1.0, help="simulator speed (default 1)")
     run.add_argument("--home", action="store_true", help="home the machine if it starts in alarm")
     run.add_argument("-y", "--yes", action="store_true", help="start without asking (real machine)")
     run.set_defaults(func=cmd_run)
+
+    serve = sub.add_parser("serve", help="own the machine link and serve it to clients (WebSocket and HTTP)")
+    serve.add_argument("--host", default="127.0.0.1", help="address to listen on (default: this computer only)")
+    serve.add_argument("--listen", type=int, default=8765, metavar="PORT", help="TCP port (default 8765)")
+    serve.add_argument("--token", help="token the clients must give (one is made when --host is not local)")
+    serve.add_argument("--simulator", action="store_true", help="list the GRBL simulator among the ports")
+    serve.add_argument("--speed", type=float, default=1.0, help="simulator speed (default 1)")
+    serve.set_defaults(func=cmd_serve)
     return parser
 
 

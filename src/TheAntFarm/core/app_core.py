@@ -69,6 +69,7 @@ class AntFarmCore(QObject):
     link_lost_s = Signal(str)  # the link dropped; reconnecting unless a job was running (then close_for_error_s)
     link_restored_s = Signal()
     firmware_changed_s = Signal(str)  # the firmware the machine named in its banner: "GRBL 1.1", "FluidNC"
+    gcode_info_changed_s = Signal(str)  # path: gcode_data and gcode_bbox of the file are new
     # G-code files
     update_bbox_s = Signal(tuple)
     update_gcode_s = Signal(str, list, bool, bool)  # tag, vectors, visible, redraw
@@ -239,6 +240,7 @@ class AntFarmCore(QObject):
 
     def _on_gcode_info(self, path: str, tag: str, vectors: list, bbox: object) -> None:
         self._gcode_info[path] = (tag, vectors, bbox)
+        self.gcode_info_changed_s.emit(path)
 
     def gcode_data(self, path: str) -> Tuple[str, list]:
         """The tag and the vectors of a loaded G-code file (``KeyError`` when the file is not loaded)."""

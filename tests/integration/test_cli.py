@@ -149,6 +149,8 @@ class FakeCore(QObject):
     close_for_error_s = Signal()
     link_lost_s = Signal(str)
 
+    link_open = False  # a local core: the runner opens the link
+
     def __init__(self):
         super().__init__()
         self.calls = []
@@ -300,3 +302,42 @@ class TestRunner:
         core.stop_done_s.emit()
 
         assert runner.code == cli.EXIT_FAILED
+
+
+class TestServeAndRunRemote:
+    def test_a_job_through_a_daemon(self, tmp_path):
+        """Two processes: antfarm serve, then antfarm run --remote; the job ends well and the daemon goes on."""
+        import socket
+        import time
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        env = {k: v for k, v in os.environ.items() if k != "QT_QPA_PLATFORM"}
+        cli = str(SRC / "antfarm_cli.py")
+        daemon = subprocess.Popen(
+            [sys.executable, cli, "--data-dir", str(tmp_path), "serve", "--listen", str(port), "--simulator"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+        )
+        try:
+            assert "Serving The Ant Farm" in daemon.stdout.readline()
+            run = [sys.executable, cli, "--data-dir", str(tmp_path), "run", str(TOP)]
+            run += ["--remote", f"ws://127.0.0.1:{port}", "--simulator", "--speed", "100"]
+            started = time.monotonic()
+            result = subprocess.run(run, capture_output=True, text=True, timeout=180, env=env)
+
+            assert result.returncode == 0, result.stdout + result.stderr
+            assert "Job done." in result.stdout
+            assert time.monotonic() - started < 120
+            assert daemon.poll() is None
+        finally:
+            daemon.terminate()
+            daemon.wait(10)
+
+    def test_no_daemon(self, cli, tmp_path):
+        argv = ["--data-dir", str(tmp_path), "run", str(TOP), "--remote", "ws://127.0.0.1:9", "--simulator"]
+
+        assert cli.main(argv) == cli.EXIT_USAGE

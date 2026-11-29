@@ -33,6 +33,7 @@ class JobRunner(QObject):
         self.phase = "connecting"
         self.problems: List[str] = []
         self.hold_prompted = False
+        self.opened_link = False
         self.last_tenth = -1
         self.resume_s.connect(self.core.pause_resume)
         self.core.open_port_s.connect(self.on_opened)
@@ -54,16 +55,24 @@ class JobRunner(QObject):
         print(text, flush=True)
 
     def start(self) -> None:
-        self.say(f"Connecting to {self.port}")
         self.timeout.start(self.READY_TIMEOUT_MS)
+        if getattr(self.core, "link_open", False):
+            # A daemon already holds the link: use it as it is (its status reports keep coming), and
+            # leave it open at the end.
+            self.say("Using the machine link of the daemon")
+            self.phase = "waiting for the machine"
+            return
+        self.say(f"Connecting to {self.port}")
+        self.opened_link = True
         self.core.open_port(self.port, self.args.baud)
 
     def finish(self, code: int) -> None:
         if self.code is None:
             self.code = code
             self.timeout.stop()
-            self.core.close_port()
-            self.core.set_connected(False)
+            if self.opened_link:
+                self.core.close_port()
+                self.core.set_connected(False)
             QTimer.singleShot(0, QCoreApplication.instance().quit)
 
     def fail(self, message: str) -> None:
