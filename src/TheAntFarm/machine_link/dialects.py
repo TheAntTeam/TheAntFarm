@@ -32,6 +32,7 @@ class Grbl11:
 
     RX_BUFFER_SIZE = 128
     STATUS_QUERY = b"?"
+    PARSER_STATE_QUERY = b"$G\n"  # answered with [GC:...] and ok
     FEED_HOLD = b"!"
     CYCLE_START = b"~"
     SOFT_RESET = b"\x18"

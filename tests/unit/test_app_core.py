@@ -251,6 +251,8 @@ class _FakeController(QObject):
     serial_tx_available_s = Signal()
     homed_changed_s = Signal(bool)
     dialect_changed_s = Signal(str)
+    reconnect_link_s = Signal()
+    give_up_link_s = Signal()
     gcode_info_s = Signal(str, str, list, object)
     update_layer_s = Signal(Od, str, str, bool)
     update_path_s = Signal(str, list)
@@ -289,6 +291,8 @@ class _FakeSerial(QObject):
     get_port_list_s = Signal(list, list)
     open_port_s = Signal(bool)
     close_for_error_s = Signal()
+    link_lost_s = Signal(str)
+    link_restored_s = Signal()
 
     def __init__(self):
         super().__init__()

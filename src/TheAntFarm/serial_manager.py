@@ -18,7 +18,7 @@ from machine_link.transports import (
     list_serial_ports,
     transport_kind,
 )
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +33,13 @@ class SerialWorker(QObject):
     get_port_list_s = Signal(list, list)
     close_for_error_s = Signal()
     set_simulator_s = Signal(bool, float)
+    link_lost_s = Signal(str)  # the link is gone: the controller answers with reconnect_link or give_up_link
+    link_restored_s = Signal()  # reconnected after a loss
 
     SEND_TIMEOUT_MS = 200
     QUEUE_SEND_TIMEOUT_MS = 1000
+    # Waits before each reconnection attempt: about 30 s in all, then the port is closed.
+    RECONNECT_DELAYS_MS = (500, 1000, 2000, 4000, 8000, 15000)
 
     def __init__(self, serial_rx_queue, serial_tx_queue, transport_factory: Optional[TransportFactory] = None):
         super(SerialWorker, self).__init__()
@@ -62,6 +66,14 @@ class SerialWorker(QObject):
         self._warning_threshold = 3  # Log errors after this many consecutive errors
         self._critical_threshold = 10  # Close port after this many consecutive errors
         self._last_error_type = None
+
+        # Reconnection after a lost link
+        self.link_lost = False
+        self._link_baud_rate = 0
+        self._reconnect_attempt = 0
+        self._reconnect_timer = QTimer(self)
+        self._reconnect_timer.setSingleShot(True)
+        self._reconnect_timer.timeout.connect(self._try_reconnect)
 
     @Slot()
     def get_port_list(self):
@@ -132,7 +144,9 @@ class SerialWorker(QObject):
         if port:
             logger.debug("Opening " + port)
             self.update_console_text_s.emit("Opening " + port)
+            self._stop_reconnecting()
             self.residual = b""
+            self._link_baud_rate = baud_rate
             try:
                 transport = self._transport_for(port)
                 if transport.open(port, baud_rate):
@@ -150,8 +164,9 @@ class SerialWorker(QObject):
 
     @Slot()
     def close_port(self):
-        """Close the open port."""
+        """Close the open port, or stop trying to reconnect it."""
         self.reset_error_count()
+        self._stop_reconnecting()
         if self.transport is None:
             return
         logger.debug("Closing " + self.transport.address)
@@ -233,10 +248,58 @@ class SerialWorker(QObject):
 
     @Slot(str)
     def connection_lost(self, message: str) -> None:
-        """The link is gone (cable out, network down): tell the user and have the port closed."""
+        """The link is gone (cable out, device vanished, socket closed, network silent).
+
+        The port is closed and the controller is asked what to do: give up during a job, reconnect when
+        the machine is idle. Further reports of the same loss are ignored.
+        """
+        if self.link_lost or self.transport is None:
+            return
+        self.link_lost = True
         logger.error(f"Connection lost: {message}")
         self.update_console_text_s.emit(f"Connection lost: {message}")
-        self.close_for_error_s.emit()
+        self.transport.close()
+        self.residual = b""
+        self.link_lost_s.emit(message)
+
+    @Slot()
+    def reconnect_link(self) -> None:
+        """Try to open the same address again, waiting longer after each failure."""
+        if self.link_lost and not self._reconnect_timer.isActive():
+            self._reconnect_attempt = 0
+            self._schedule_reconnect()
+
+    @Slot()
+    def give_up_link(self) -> None:
+        """Stay closed and have the user interface disconnect."""
+        if self.link_lost:
+            self._stop_reconnecting()
+            self.close_for_error_s.emit()
+
+    def _schedule_reconnect(self) -> None:
+        delay = self.RECONNECT_DELAYS_MS[self._reconnect_attempt]
+        self.update_console_text_s.emit(f"Reconnecting in {delay / 1000:g} s")
+        self._reconnect_timer.start(delay)
+
+    def _try_reconnect(self) -> None:
+        if not self.link_lost or self.transport is None:
+            return
+        self._reconnect_attempt += 1
+        if self.transport.open(self.transport.address, self._link_baud_rate):
+            logger.info(f"Reconnected to {self.transport.address}")
+            self.update_console_text_s.emit(f"Reconnected to {self.transport.address}")
+            self.link_lost = False
+            self.reset_error_count()
+            self.link_restored_s.emit()
+        elif self._reconnect_attempt < len(self.RECONNECT_DELAYS_MS):
+            self._schedule_reconnect()
+        else:
+            self.update_console_text_s.emit(f"Could not reconnect to {self.transport.address}.")
+            self.give_up_link()
+
+    def _stop_reconnecting(self) -> None:
+        self._reconnect_timer.stop()
+        self.link_lost = False
 
     def reset_error_count(self):
         """Reset error counters when connection is manually managed"""

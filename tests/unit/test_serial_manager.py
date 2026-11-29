@@ -351,15 +351,6 @@ class TestErrors:
 
         assert open_worker._consecutive_errors == 1
 
-    def test_a_lost_connection_closes_at_once(self, open_worker, factory, qtbot):
-        messages = []
-        open_worker.update_console_text_s.connect(messages.append)
-
-        with qtbot.waitSignal(open_worker.close_for_error_s, timeout=1000):
-            factory.made[0].connection_lost_s.emit("tcp://a.local closed the connection")
-
-        assert messages == ["Connection lost: tcp://a.local closed the connection"]
-
     def test_received_data_of_the_transport_reaches_the_queue(self, open_worker, factory):
         factory.made[0].data_received_s.emit(b"ok\n")
 
@@ -448,3 +439,112 @@ class TestWithTheSimulator:
 
         assert not sim_worker.simulator_enabled
         assert sim_worker.simulator_speed == 3.0
+
+
+class TestLinkLoss:
+    """Every transport reports a lost link the same way; the controller chooses reconnect or give up."""
+
+    @pytest.fixture
+    def lost_worker(self, open_worker, factory, qtbot):
+        open_worker.RECONNECT_DELAYS_MS = (10, 20, 30)
+        transport = factory.made[0]
+        with qtbot.waitSignal(open_worker.link_lost_s, timeout=1000) as blocker:
+            transport.connection_lost_s.emit("cable pulled")
+        assert blocker.args == ["cable pulled"]
+        return open_worker
+
+    def test_the_port_is_closed_and_the_controller_asked(self, lost_worker, factory):
+        assert factory.made[0].closed == 1
+        assert lost_worker.link_lost
+
+    def test_nothing_closes_before_the_controller_answers(self, open_worker, factory, qtbot):
+        closed = []
+        open_worker.close_for_error_s.connect(lambda: closed.append(1))
+
+        factory.made[0].connection_lost_s.emit("cable pulled")
+        qtbot.wait(50)
+
+        assert closed == []
+
+    def test_a_loss_is_reported_once(self, lost_worker, factory):
+        reports = []
+        lost_worker.link_lost_s.connect(reports.append)
+
+        factory.made[0].connection_lost_s.emit("cable pulled")
+
+        assert reports == []
+
+    def test_giving_up_disconnects(self, lost_worker, qtbot):
+        with qtbot.waitSignal(lost_worker.close_for_error_s, timeout=1000):
+            lost_worker.give_up_link()
+
+        assert not lost_worker.link_lost
+
+    def test_reconnecting_opens_the_same_address(self, lost_worker, factory, qtbot):
+        transport = factory.made[0]
+        transport.opened_with = None
+
+        with qtbot.waitSignal(lost_worker.link_restored_s, timeout=2000):
+            lost_worker.reconnect_link()
+
+        assert transport.opened_with == ("COM1", 115200)
+        assert not lost_worker.link_lost
+        assert len(factory.made) == 1
+
+    def test_each_failure_waits_longer_then_it_gives_up(self, lost_worker, factory, qtbot):
+        messages = []
+        lost_worker.update_console_text_s.connect(messages.append)
+        factory.made[0].open_result = False
+
+        with qtbot.waitSignal(lost_worker.close_for_error_s, timeout=2000):
+            lost_worker.reconnect_link()
+
+        waits = [m for m in messages if m.startswith("Reconnecting in")]
+        assert waits == ["Reconnecting in 0.01 s", "Reconnecting in 0.02 s", "Reconnecting in 0.03 s"]
+        assert messages[-1] == "Could not reconnect to COM1."
+
+    def test_a_later_attempt_can_succeed(self, lost_worker, factory, qtbot):
+        transport = factory.made[0]
+        transport.open_result = False
+        restored = []
+        lost_worker.link_restored_s.connect(lambda: restored.append(1))
+        lost_worker.reconnect_link()
+        qtbot.wait(15)
+
+        transport.open_result = True
+        qtbot.waitUntil(lambda: bool(restored), timeout=2000)
+
+        assert lost_worker._reconnect_attempt >= 2
+
+    def test_disconnecting_stops_the_attempts(self, lost_worker, factory, qtbot):
+        transport = factory.made[0]
+        transport.opened_with = None
+        lost_worker.reconnect_link()
+
+        lost_worker.close_port()
+        qtbot.wait(100)
+
+        assert transport.opened_with is None
+        assert not lost_worker.link_lost
+
+    def test_a_qt_serial_resource_error_takes_the_same_path(self, qapp, mocker, qtbot):
+        from PySide6.QtSerialPort import QSerialPort
+
+        from TheAntFarm.machine_link.transports import QtSerialTransport
+
+        port = mocker.Mock(spec=QSerialPort)
+        port.open.return_value = True
+        port.isOpen.return_value = True
+        worker = SerialWorker(
+            Queue(), Queue(), transport_factory=lambda kind, parent, backend: QtSerialTransport(parent, port)
+        )
+        worker.open_port("COM1", 115200)
+        port.error.return_value = QSerialPort.SerialPortError.ResourceError
+        port.errorString.return_value = "The device was removed"
+
+        with qtbot.waitSignal(worker.link_lost_s, timeout=1000) as blocker:
+            worker.transport._error()
+
+        assert blocker.args == ["The device was removed"]
+        assert worker._consecutive_errors == 0
+        port.close.assert_called()

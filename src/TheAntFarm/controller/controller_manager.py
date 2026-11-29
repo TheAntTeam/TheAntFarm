@@ -288,6 +288,43 @@ class ControllerWorker(ControllerSignals):
         MessageKind.OTHER: _on_other_line,
     }
 
+    def _machine_busy(self) -> bool:
+        """A job, a held job, a homing or a move is under way: a lost link cannot be resumed."""
+        state = str(self.control_controller.status_report_od.get("state", "")).lower()
+        return (
+            self.sending_file
+            or self.eof_wait_for_idle
+            or self.rejected_line_pending
+            or self.macro_on
+            or self.homing_requested
+            or state in self.MOVING_STATES
+            or state.startswith("hold")
+            or state == "home"
+        )
+
+    @Slot(str)
+    def on_link_lost(self, message: str) -> None:
+        """Stop a job and give the link up; reconnect when the machine was idle.
+
+        After a break GRBL's count of buffered bytes and the position of the job cannot be trusted, so
+        a job is never resumed: it is stopped and the port closed, as on dev.
+        """
+        if self._machine_busy():
+            if self.sending_file or self.eof_wait_for_idle:
+                self.abort_stream(f"Connection lost ({message})")
+            self.give_up_link_s.emit()
+        else:
+            self.reconnect_link_s.emit()
+
+    @Slot()
+    def on_link_restored(self) -> None:
+        """Start again from what the machine says: no bytes in flight, homing to be redone, status and modes."""
+        self.buffered_size = 0
+        self._forget_homing()
+        self.dro_status_updated = False
+        self.serial_send_s.emit(self.dialect.STATUS_QUERY)
+        self.serial_send_s.emit(self.dialect.PARSER_STATE_QUERY)
+
     def _recognise_firmware(self, line: str) -> None:
         """Switch to the dialect that a welcome banner or a version report names."""
         dialect = detect_dialect(line)

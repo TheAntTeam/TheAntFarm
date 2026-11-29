@@ -17,7 +17,7 @@ import threading
 from typing import Callable, List, Optional, Tuple
 
 from grbl_simulator import SIMULATOR_PORT_NAME, SimulatedSerialPort
-from PySide6.QtCore import QIODevice, QObject, Signal
+from PySide6.QtCore import QIODevice, QObject, QTimer, Signal
 from PySide6.QtNetwork import QAbstractSocket, QTcpSocket
 from PySide6.QtSerialPort import QSerialPort, QSerialPortInfo
 
@@ -33,9 +33,12 @@ DEFAULT_SERIAL_BACKEND = "qt"
 class Transport(QObject):
     """A byte stream to a controller.
 
-    ``error_s(kind, message)`` reports an error that may pass (the worker counts them and closes after too
-    many); an empty ``kind`` says that the error is over. ``connection_lost_s(message)`` says that the
-    link is gone and the port has to be closed.
+    Every transport reports trouble in the same two ways:
+
+    - ``error_s(kind, message)``: an error that may pass, such as a slow write; the worker counts them and
+      closes after too many. An empty ``kind`` says that the error is over.
+    - ``connection_lost_s(message)``: the link is gone (cable pulled, device vanished, socket closed,
+      network silent). Emitted once per connection; the worker then tries to reconnect or closes.
     """
 
     data_received_s = Signal(bytes)
@@ -105,6 +108,8 @@ class QtSerialTransport(Transport):
     """A serial port through ``QSerialPort``."""
 
     kind = "serial"
+    # Qt reports a pulled cable as ResourceError, sometimes only once: it is a lost link, not a count.
+    LINK_GONE = (QSerialPort.SerialPortError.ResourceError, QSerialPort.SerialPortError.DeviceNotFoundError)
 
     def __init__(self, parent: Optional[QObject] = None, port: Optional[QSerialPort] = None) -> None:
         super().__init__(parent)
@@ -144,6 +149,8 @@ class QtSerialTransport(Transport):
         error = self.port.error()
         if error == QSerialPort.SerialPortError.NoError:
             self.error_s.emit("", "")
+        elif error in self.LINK_GONE and self.port.isOpen():
+            self.connection_lost_s.emit(self.port.errorString() or getattr(error, "name", str(error)))
         else:
             self.error_s.emit(getattr(error, "name", str(error)), self.port.errorString())
 
@@ -289,6 +296,9 @@ class TcpTransport(Transport):
     """A network connection, as FluidNC offers over WiFi or Ethernet (telnet port 23)."""
 
     kind = "tcp"
+    # The controller asks for a status report every 120 ms and the firmware always answers, so this much
+    # silence means a network that dropped without closing the socket (WiFi out of range, board off).
+    SILENCE_TIMEOUT_MS = 5000
 
     def __init__(self, parent: Optional[QObject] = None, socket: Optional[QTcpSocket] = None) -> None:
         super().__init__(parent)
@@ -297,6 +307,10 @@ class TcpTransport(Transport):
         self.socket.disconnected.connect(self._disconnected)
         self._closing = False
         self._error = ""
+        # Armed by the first data received, restarted by each one.
+        self._silence = QTimer(self)
+        self._silence.setSingleShot(True)
+        self._silence.timeout.connect(self._silent)
 
     def open(self, address: str, baud_rate: int) -> bool:
         self.address = address
@@ -312,10 +326,12 @@ class TcpTransport(Transport):
             self.socket.abort()
             return False
         self.socket.setSocketOption(QAbstractSocket.SocketOption.LowDelayOption, 1)
+        self.socket.setSocketOption(QAbstractSocket.SocketOption.KeepAliveOption, 1)
         return True
 
     def close(self) -> None:
         self._closing = True
+        self._silence.stop()
         self.socket.disconnectFromHost()
         if self.socket.state() != QAbstractSocket.SocketState.UnconnectedState:
             self.socket.abort()
@@ -334,12 +350,22 @@ class TcpTransport(Transport):
     def _read(self) -> None:
         data = self.socket.readAll().data()
         if data:
+            if not self._closing:
+                self._silence.start(self.SILENCE_TIMEOUT_MS)
             self.data_received_s.emit(bytes(data))
 
     def _disconnected(self) -> None:
+        self._lost(f"{self.address} closed the connection")
+
+    def _silent(self) -> None:
+        self._lost(f"no answer from {self.address} for {self.SILENCE_TIMEOUT_MS / 1000:g} s")
+        self.socket.abort()
+
+    def _lost(self, message: str) -> None:
         if not self._closing:
             self._closing = True
-            self.connection_lost_s.emit(f"{self.address} closed the connection")
+            self._silence.stop()
+            self.connection_lost_s.emit(message)
 
 
 def default_transport_factory(kind: str, parent: QObject, serial_backend: str = DEFAULT_SERIAL_BACKEND) -> Transport:

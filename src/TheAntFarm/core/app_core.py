@@ -43,7 +43,7 @@ CONTROLLER_EVENTS = (
     "update_camera_image_s",
     "update_camera_list_s",
 )
-SERIAL_EVENTS = ("get_port_list_s", "open_port_s", "close_for_error_s")
+SERIAL_EVENTS = ("get_port_list_s", "open_port_s", "close_for_error_s", "link_lost_s", "link_restored_s")
 
 
 class AntFarmCore(QObject):
@@ -66,6 +66,8 @@ class AntFarmCore(QObject):
     stop_done_s = Signal()  # a stopped job has ended
     report_status_report_s = Signal(Od)
     homed_changed_s = Signal(bool)
+    link_lost_s = Signal(str)  # the link dropped; reconnecting unless a job was running (then close_for_error_s)
+    link_restored_s = Signal()
     firmware_changed_s = Signal(str)  # the firmware the machine named in its banner: "GRBL 1.1", "FluidNC"
     # G-code files
     update_bbox_s = Signal(tuple)
@@ -171,6 +173,10 @@ class AntFarmCore(QObject):
         # Controller and serial link (was done by the Control tab).
         cw.serial_send_s.connect(sw.send)
         cw.serial_tx_available_s.connect(sw.send_from_queue)
+        sw.link_lost_s.connect(cw.on_link_lost)
+        sw.link_restored_s.connect(cw.on_link_restored)
+        cw.reconnect_link_s.connect(sw.reconnect_link)
+        cw.give_up_link_s.connect(sw.give_up_link)
         sw.rx_queue_not_empty_s.connect(cw.parse_rx_queue)
 
         # Requests: each private signal calls the worker method of the same name in the worker's thread

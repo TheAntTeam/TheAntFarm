@@ -110,18 +110,49 @@ class TestQtSerial:
 
         assert blocker.args == [b"ok\r\n"]
 
-    def test_errors_are_named(self, port):
-        transport = QtSerialTransport(port=port)
-        errors = []
+    def _signals(self, transport):
+        errors, lost = [], []
         transport.error_s.connect(lambda kind, message: errors.append((kind, message)))
-        port.error.return_value = QSerialPort.SerialPortError.ResourceError
-        port.errorString.return_value = "unplugged"
+        transport.connection_lost_s.connect(lost.append)
+        return errors, lost
+
+    def test_errors_that_may_pass_are_named(self, port):
+        transport = QtSerialTransport(port=port)
+        errors, lost = self._signals(transport)
+        port.error.return_value = QSerialPort.SerialPortError.TimeoutError
+        port.errorString.return_value = "slow"
 
         transport._error()
         port.error.return_value = QSerialPort.SerialPortError.NoError
         transport._error()
 
-        assert errors == [("ResourceError", "unplugged"), ("", "")]
+        assert errors == [("TimeoutError", "slow"), ("", "")]
+        assert lost == []
+
+    @pytest.mark.parametrize("error", ["ResourceError", "DeviceNotFoundError"])
+    def test_a_pulled_cable_is_a_lost_link(self, port, error):
+        transport = QtSerialTransport(port=port)
+        errors, lost = self._signals(transport)
+        port.isOpen.return_value = True
+        port.error.return_value = getattr(QSerialPort.SerialPortError, error)
+        port.errorString.return_value = "unplugged"
+
+        transport._error()
+
+        assert lost == ["unplugged"]
+        assert errors == []
+
+    def test_a_resource_error_on_a_closed_port_is_not_a_lost_link(self, port):
+        """Opening a missing port also reports a ResourceError: that is a failed open, not a loss."""
+        transport = QtSerialTransport(port=port)
+        errors, lost = self._signals(transport)
+        port.isOpen.return_value = False
+        port.error.return_value = QSerialPort.SerialPortError.ResourceError
+        port.errorString.return_value = "no such port"
+
+        transport._error()
+
+        assert lost == []
 
 
 class FakeSerial:
@@ -275,6 +306,51 @@ class TestTcp:
             client.disconnectFromHost()
 
         assert "closed the connection" in blocker.args[0]
+
+    def test_keep_alive_is_on(self, transport, server, qtbot):
+        from PySide6.QtNetwork import QAbstractSocket
+
+        self._open(transport, server, qtbot)
+
+        assert transport.socket.socketOption(QAbstractSocket.SocketOption.KeepAliveOption) == 1
+
+    def test_a_silent_network_is_a_lost_connection(self, transport, server, qtbot):
+        """A WiFi drop may never close the socket: no answer to the status queries is a loss too."""
+        transport.SILENCE_TIMEOUT_MS = 200
+        client = self._open(transport, server, qtbot)
+        lost = []
+        transport.connection_lost_s.connect(lost.append)
+        client.write(b"<Idle|MPos:0.000,0.000,0.000>\r\n")
+        client.flush()
+
+        qtbot.waitUntil(lambda: bool(lost), timeout=2000)
+        qtbot.wait(100)
+
+        assert lost == ["no answer from " + transport.address + " for 0.2 s"]
+        assert not transport.is_open()
+
+    def test_data_keeps_the_link_alive(self, transport, server, qtbot):
+        transport.SILENCE_TIMEOUT_MS = 300
+        client = self._open(transport, server, qtbot)
+        lost = []
+        transport.connection_lost_s.connect(lost.append)
+
+        for _ in range(6):
+            client.write(b"ok\r\n")
+            client.flush()
+            qtbot.wait(100)
+
+        assert lost == []
+
+    def test_no_silence_check_before_the_first_answer(self, transport, server, qtbot):
+        transport.SILENCE_TIMEOUT_MS = 100
+        self._open(transport, server, qtbot)
+        lost = []
+        transport.connection_lost_s.connect(lost.append)
+
+        qtbot.wait(300)
+
+        assert lost == []
 
     def test_closing_is_not_a_lost_connection(self, transport, server, qtbot):
         self._open(transport, server, qtbot)

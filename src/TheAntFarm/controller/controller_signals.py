@@ -40,6 +40,8 @@ class ControllerSignals(QObject):
     line_rejected_s = Signal(str, str, int)  # A line has been rejected, the machine is on hold: error, line, number
     homed_changed_s = Signal(bool)
     dialect_changed_s = Signal(str)
+    reconnect_link_s = Signal()  # to the serial worker, after a lost link
+    give_up_link_s = Signal()
 
     # Status report signal
     report_status_report_s = Signal(Od)

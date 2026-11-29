@@ -105,6 +105,7 @@ class UiControlTab(QObject):
         self.core.get_port_list_s.connect(self.get_ports_and_bauds)
         self.core.open_port_s.connect(self.act_on_connection)
         self.core.close_for_error_s.connect(self.close_for_error)
+        self.core.link_lost_s.connect(self.show_link_lost)
 
         self.ui.open_gcode_tb.clicked.connect(self.open_gcode_files)
 
@@ -900,6 +901,12 @@ class UiControlTab(QObject):
         else:
             self.ui_serial_close_s.emit()
             self.act_on_disconnection()
+
+    @Slot(str)
+    def show_link_lost(self, message: str) -> None:
+        """The link dropped: the core reconnects or gives up; the status shows it until a report arrives."""
+        if self.serial_connection_status:
+            self.ui.status_l.setText("Reconnecting...")
 
     @Slot()
     def close_for_error(self) -> None:
