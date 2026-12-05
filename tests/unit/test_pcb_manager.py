@@ -6,8 +6,13 @@ Covers requirements: GBR-001 to GBR-004, EXN-001 to EXN-004, LAY-001 to LAY-003,
 from pathlib import Path
 
 import pytest
+from shapely.ops import unary_union
 
 from TheAntFarm.shape_core.pcb_manager import PcbObj
+
+
+def _bounds(gerber) -> tuple:
+    return unary_union(list(gerber.geometries)).bounds
 
 
 class TestPcbObjInitialization:
@@ -249,13 +254,28 @@ class TestUnitConversion:
         return Path(__file__).parent.parent / "test_data" / "gerbers"
 
     def test_inch_to_metric_conversion_gerber(self, pcb, gerber_path):
-        """LAY-003: Handle unit conversions (inch to mm) for Gerber."""
+        """A 1 inch square drawn with a 0.010 inch aperture comes out in millimetres."""
         file_path = gerber_path / "simple_square.gbr"
         result = pcb.load_gerber(str(file_path), "top")
         assert result is True
         gerber = pcb.get_gerber("top")
         assert gerber is not None
-        assert len(gerber.geometries) > 0
+        assert _bounds(gerber) == pytest.approx((-0.127, -0.127, 25.527, 25.527))
+
+    def test_inch_and_metric_files_give_the_same_geometry(self, pcb, gerber_path, tmp_path):
+        """The square of simple_square.gbr written in millimetres gives the same geometry."""
+        metric_square = tmp_path / "metric_square.gbr"
+        metric_square.write_text(
+            "%FSLAX34Y34*%\n%MOMM*%\n%ADD10C,0.254*%\nD10*\nX0Y0D02*\nX254000Y0D01*\n"
+            "X254000Y254000D01*\nX0Y254000D01*\nX0Y0D01*\nM02*\n"
+        )
+        assert pcb.load_gerber(str(gerber_path / "simple_square.gbr"), "top") is True
+        assert pcb.load_gerber(str(metric_square), "bottom") is True
+
+        inch_geometry = unary_union(list(pcb.get_gerber("top").geometries))
+        metric_geometry = unary_union(list(pcb.get_gerber("bottom").geometries))
+        assert inch_geometry.bounds == pytest.approx(metric_geometry.bounds)
+        assert inch_geometry.area == pytest.approx(metric_geometry.area)
 
     def test_inch_to_metric_conversion_excellon(self, pcb, gerber_path):
         """LAY-003: Handle unit conversions (inch to mm) for Excellon."""
@@ -273,7 +293,7 @@ class TestUnitConversion:
         assert result is True
         gerber = pcb.get_gerber("top")
         assert gerber is not None
-        assert len(gerber.geometries) > 0
+        assert _bounds(gerber) == pytest.approx((-0.1, -0.1, 1.1, 1.1))
 
 
 class TestLayerCache:
