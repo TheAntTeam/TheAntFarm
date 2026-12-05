@@ -88,7 +88,8 @@ class PcbObj:
             with open(path, "r", encoding="utf-8", errors="replace") as gerber_file:
                 gerber_source = gerber_file.read()
 
-            processor = GerberProcessor()
+            # the jobs work in millimetres: gerbyx converts a file in inches
+            processor = GerberProcessor(output_units="MM")
             parser = GerberParser(processor)
             tokens = tokenize_gerber(gerber_source)
             parser.parse(tokens)
