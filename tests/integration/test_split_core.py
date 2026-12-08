@@ -270,16 +270,48 @@ class TestAgainstARealDaemon:
         assert server.link_open
         assert not core.local.serial_worker.transport  # the window never opened a port itself
 
+    def test_a_watching_window_follows_the_machine(self, daemon, qtbot):
+        """Another client (the pendant) drives: the window only watches, and still shows every status."""
+        from grbl_simulator import SIMULATOR_PORT_NAME
+        from remote.client import RemoteCore
+        from remote.split_core import SplitCore
+
+        _, server = daemon
+        url = f"ws://127.0.0.1:{server.port}"
+        pendant = RemoteCore(url)
+        pendant.ready_s.connect(lambda role: pendant.take_control())
+        pendant.connect_to_daemon()
+        qtbot.waitUntil(lambda: pendant.role == "driver", timeout=5000)
+
+        window = SplitCore(make_settings(), url)
+        states, opened = [], []
+        window.update_status_s.connect(lambda status: states.append(status["state"]))
+        window.open_port_s.connect(opened.append)
+        window.start()
+        try:
+            qtbot.waitUntil(lambda: window.remote.role == "observer", timeout=5000)
+            with qtbot.waitSignal(pendant.open_port_s, timeout=5000):
+                pendant.open_port(SIMULATOR_PORT_NAME, 115200)
+            pendant.reset_status()
+            pendant.set_connected(True)
+            qtbot.waitUntil(lambda: "Idle" in states, timeout=5000)
+
+            assert opened == [True]
+        finally:
+            window.shutdown()
+            pendant.disconnect_from_daemon()
+
 
 def test_the_window_picks_the_split_core(qapp, tmp_path, monkeypatch):
     """``MainWindow(daemon_url=...)`` builds the split core; it closes cleanly with no daemon there."""
-    from the_ant_farm import MainWindow, daemon_url_from
+    from the_ant_farm import MainWindow, daemon_token_from, daemon_url_from
 
-    window = MainWindow(local_path=str(tmp_path), daemon_url="ws://127.0.0.1:9")
+    window = MainWindow(local_path=str(tmp_path), daemon_url="ws://127.0.0.1:9", daemon_token="T1")
     try:
         from remote.split_core import SplitCore
 
         assert isinstance(window.core, SplitCore)
+        assert window.core.remote.token == "T1"  # the command line wins over app_config.ini
     finally:
         window.confirm_close = lambda: True
         window.ui_manager.ui_settings_tab_m.has_unsaved_changes = lambda: False
@@ -287,3 +319,5 @@ def test_the_window_picks_the_split_core(qapp, tmp_path, monkeypatch):
 
     assert daemon_url_from(["app", "--daemon", "ws://h:1"]) == "ws://h:1"
     assert daemon_url_from(["app"]) is None
+    assert daemon_token_from(["app", "--daemon", "ws://h:1", "--token", "T2"]) == "T2"
+    assert daemon_token_from(["app", "--daemon", "ws://h:1"]) is None
