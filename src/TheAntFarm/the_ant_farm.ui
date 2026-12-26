@@ -10450,7 +10450,7 @@
      </widget>
     </item>
     <item>
-     <widget class="QPlainTextEdit" name="logging_plain_te">
+     <widget class="LogConsole" name="logging_plain_te">
       <property name="sizePolicy">
        <sizepolicy hsizetype="MinimumExpanding" vsizetype="MinimumExpanding">
         <horstretch>0</horstretch>
@@ -10521,6 +10521,10 @@
     </widget>
     <addaction name="actionHide_Show_Console"/>
     <addaction name="menu_set_level"/>
+    <addaction name="separator"/>
+    <addaction name="action_console_zoom_in"/>
+    <addaction name="action_console_zoom_out"/>
+    <addaction name="action_console_reset_zoom"/>
    </widget>
    <widget class="QMenu" name="menuAbout">
     <property name="title">
@@ -10553,6 +10557,30 @@
    </property>
    <property name="shortcut">
     <string>F4</string>
+   </property>
+  </action>
+  <action name="action_console_zoom_in">
+   <property name="text">
+    <string>Zoom In</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl++</string>
+   </property>
+  </action>
+  <action name="action_console_zoom_out">
+   <property name="text">
+    <string>Zoom Out</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+-</string>
+   </property>
+  </action>
+  <action name="action_console_reset_zoom">
+   <property name="text">
+    <string>Reset Zoom</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+0</string>
    </property>
   </action>
   <action name="actionSettings_Preferences">
@@ -10675,6 +10703,11 @@
    <class>ComboBoxFilterEnter</class>
    <extends>QComboBox</extends>
    <header>combobox_filter_enter</header>
+  </customwidget>
+  <customwidget>
+   <class>LogConsole</class>
+   <extends>QPlainTextEdit</extends>
+   <header>log_console</header>
   </customwidget>
   <customwidget>
    <class>SaturatingSpinBox</class>

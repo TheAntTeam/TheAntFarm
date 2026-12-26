@@ -21,13 +21,6 @@ class UiManager(QObject):
 
     L_TAGS = ("top", "bottom", "profile", "drill", "nc_top", "nc_bottom")
     L_NAMES = ("TOP", "BOTTOM", "PROFILE", "DRILL", "NO COPPER TOP", "NO COPPER BOTTOM")
-    LOG_COLORS = {
-        logging.DEBUG: "white",
-        logging.INFO: "light blue",
-        logging.WARNING: "orange",
-        logging.ERROR: "red",
-        logging.CRITICAL: "purple",
-    }
 
     def __init__(self, main_win, ui, control_worker, serial_worker, settings, style_manager=None):
         super(UiManager, self).__init__()
@@ -92,6 +85,7 @@ class UiManager(QObject):
 
         self.main_win.ui.actionHide_Show_Console.setChecked(app_settings.console_visibility)
         self.hide_show_console()
+        self._setup_console_zoom(app_settings)
         # Connect the hide show console action after the initial state has been set.
         self.ui.actionHide_Show_Console.triggered.connect(self.hide_show_console)
         self.main_win.ui.main_tab_widget.setCurrentIndex(app_settings.main_tab_index)
@@ -148,21 +142,29 @@ class UiManager(QObject):
 
     @Slot(str, logging.LogRecord)
     def update_logging_status(self, status, record):
-        """Format and append logging records to the user interface text edit widget."""
-        color = self.LOG_COLORS.get(record.levelno, "black")
-        if "<" in status:
-            status = status.replace("<", "&lt;")
-            status = status.replace(">", "&gt;")
-        s = '<pre><font color="%s">%s</font></pre>' % (color, status)
-        self.ui.logging_plain_te.appendHtml(s)
-        # self.ui.logging_plain_te.appendPlainText(record)  # Use only for debug.
+        """Append a formatted logging record to the console."""
+        self.ui.logging_plain_te.append_message(record.levelno, status)
+
+    def _setup_console_zoom(self, app_settings) -> None:
+        """Restore the saved zoom of the console and connect its menu entries."""
+        console = self.ui.logging_plain_te
+        console.set_zoom(app_settings.console_zoom)
+        console.zoom_changed.connect(lambda zoom: setattr(app_settings, "console_zoom", zoom))
+        # The plus sign shares its key with the equals sign on many keyboards
+        self.ui.action_console_zoom_in.setShortcuts(["Ctrl++", "Ctrl+="])
+        self.ui.action_console_zoom_in.triggered.connect(console.zoom_in)
+        self.ui.action_console_zoom_out.triggered.connect(console.zoom_out)
+        self.ui.action_console_reset_zoom.triggered.connect(console.reset_zoom)
 
     def hide_show_console(self):
         """Hide/Show logging console."""
-        if self.ui.actionHide_Show_Console.isChecked():
+        visible = self.ui.actionHide_Show_Console.isChecked()
+        if visible:
             self.ui.logging_plain_te.show()
         else:
             self.ui.logging_plain_te.hide()
+        for name in ("zoom_in", "zoom_out", "reset_zoom"):
+            getattr(self.ui, f"action_console_{name}").setEnabled(visible)
 
     def init_tabs_visibility_status(self):
         """Hide/Show Align and Settings/Preferences tabs according to the
@@ -273,7 +275,8 @@ class UiManager(QObject):
         self.set_dark_canvases(dark)
 
     def set_dark_canvases(self, dark: bool) -> None:
-        """Give the three canvases the colours of the theme, and show its layer colours in the Settings tab."""
+        """Give the canvases and the console the colours of the theme, and show its layer colours in the Settings."""
         for layer in (self.vis_layer, self.ctrl_layer, self.vis_align_layer):
             layer.set_dark_background(dark)
+        self.ui.logging_plain_te.set_dark_theme(dark)
         self.ui_settings_tab_m.set_dark_theme(dark)

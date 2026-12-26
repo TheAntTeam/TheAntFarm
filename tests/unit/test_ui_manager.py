@@ -12,15 +12,6 @@ class TestUiManagerConstants:
 
         assert UiManager.L_NAMES == ("TOP", "BOTTOM", "PROFILE", "DRILL", "NO COPPER TOP", "NO COPPER BOTTOM")
 
-    def test_log_colors(self):
-        from TheAntFarm.ui_manager.ui_manager import UiManager
-
-        assert UiManager.LOG_COLORS[10] == "white"
-        assert UiManager.LOG_COLORS[20] == "light blue"
-        assert UiManager.LOG_COLORS[30] == "orange"
-        assert UiManager.LOG_COLORS[40] == "red"
-        assert UiManager.LOG_COLORS[50] == "purple"
-
 
 class TestHideShowConsole:
     def test_hide_show_console_checked(self):
