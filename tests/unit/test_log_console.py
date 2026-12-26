@@ -84,6 +84,14 @@ class TestColors:
 
         assert console.toPlainText() == ""
 
+    def test_the_same_theme_again_keeps_the_text_and_the_selection(self, console):
+        console.append_message(logging.INFO, "first")
+        console.selectAll()
+
+        console.set_dark_theme(True)
+
+        assert console.textCursor().selectedText() == "first"
+
     def test_a_theme_change_keeps_the_scroll_position(self, console):
         for number in range(100):
             console.append_message(logging.INFO, f"line {number}")
