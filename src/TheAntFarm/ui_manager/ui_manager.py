@@ -1,6 +1,7 @@
 import logging
 from typing import Dict
 
+from log_console_bar import LogConsoleBar
 from PySide6.QtCore import QObject, Slot
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QMessageBox
@@ -31,6 +32,7 @@ class UiManager(QObject):
         self.settings = settings
         self.style_manager = style_manager
 
+        self._add_console_bar()
         self.hide_show_console()
         self.hide_show_preferences_tab()
         self._previous_main_tab_index = 0
@@ -156,6 +158,26 @@ class UiManager(QObject):
         self.ui.action_console_zoom_out.triggered.connect(console.zoom_out)
         self.ui.action_console_reset_zoom.triggered.connect(console.reset_zoom)
 
+    def _add_console_bar(self) -> None:
+        """Add the filter and the search of the console to the status bar, just under it.
+
+        A row of its own would take the height of the machine buttons in a small window.
+        """
+        console = self.ui.logging_plain_te
+        bar = self.ui.log_console_bar = LogConsoleBar()
+        self.ui.status_bar.addPermanentWidget(bar)
+        bar.filter_changed.connect(console.set_filter)
+        bar.search_changed.connect(lambda text: bar.show_result(console.set_search(text)))
+        bar.find_requested.connect(lambda backward: bar.show_result(console.find_match(backward)))
+        self.ui.action_console_search.triggered.connect(self.search_in_console)
+
+    def search_in_console(self) -> None:
+        """Go to the search field, showing the console if it is hidden."""
+        if not self.ui.actionHide_Show_Console.isChecked():
+            self.ui.actionHide_Show_Console.setChecked(True)
+            self.hide_show_console()
+        self.ui.log_console_bar.focus_search()
+
     def hide_show_console(self):
         """Hide/Show logging console."""
         visible = self.ui.actionHide_Show_Console.isChecked()
@@ -163,6 +185,7 @@ class UiManager(QObject):
             self.ui.logging_plain_te.show()
         else:
             self.ui.logging_plain_te.hide()
+        self.ui.log_console_bar.setVisible(visible)
         for name in ("zoom_in", "zoom_out", "reset_zoom"):
             getattr(self.ui, f"action_console_{name}").setEnabled(visible)
 

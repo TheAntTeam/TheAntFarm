@@ -10521,6 +10521,7 @@
     </widget>
     <addaction name="actionHide_Show_Console"/>
     <addaction name="menu_set_level"/>
+    <addaction name="action_console_search"/>
     <addaction name="separator"/>
     <addaction name="action_console_zoom_in"/>
     <addaction name="action_console_zoom_out"/>
@@ -10557,6 +10558,14 @@
    </property>
    <property name="shortcut">
     <string>F4</string>
+   </property>
+  </action>
+  <action name="action_console_search">
+   <property name="text">
+    <string>Search</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+F</string>
    </property>
   </action>
   <action name="action_console_zoom_in">

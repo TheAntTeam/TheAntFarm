@@ -1,17 +1,41 @@
 import html
+import itertools
 import logging
+import re
 from collections import deque
-from typing import Deque, Tuple
+from typing import Deque, Optional, Tuple
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
 
 
-class LogConsole(QPlainTextEdit):
-    """Read-only console of the application log, with colours for each theme and a zoom.
+class SearchHighlighter(QSyntaxHighlighter):
+    """Mark every match of the searched text, also in the lines that arrive later."""
 
-    The messages are kept beside the text, because the colours of the lines already written change with the theme.
+    def __init__(self, document: QTextDocument):
+        super().__init__(document)
+        self.text = ""
+        self._format = QTextCharFormat()
+        self._format.setBackground(QColor("#ffe066"))
+        self._format.setForeground(QColor("black"))
+
+    def set_text(self, text: str) -> None:
+        if text != self.text:
+            self.text = text
+            self.rehighlight()
+
+    def highlightBlock(self, line: str) -> None:
+        if self.text:
+            for match in re.finditer(re.escape(self.text), line, re.IGNORECASE):
+                self.setFormat(match.start(), len(match.group()), self._format)
+
+
+class LogConsole(QPlainTextEdit):
+    """Read-only console of the application log, with colours for each theme, a zoom, a filter and a search.
+
+    The messages are kept beside the text, because the colours of the lines already written change with the theme,
+    and because the filter only hides messages.
     """
 
     zoom_changed = Signal(int)
@@ -44,6 +68,9 @@ class LogConsole(QPlainTextEdit):
         self._zoom = 0
         self._wheel_delta = 0
         self._at_end = True
+        self._filter_level = logging.NOTSET
+        self._filter_text = ""
+        self._highlighter = SearchHighlighter(self.document())
         self.verticalScrollBar().valueChanged.connect(self._note_scroll_position)
         self.verticalScrollBar().rangeChanged.connect(self._stay_at_end)
         self._apply_font()
@@ -78,14 +105,59 @@ class LogConsole(QPlainTextEdit):
         scroll_bar = self.verticalScrollBar()
         position = scroll_bar.value()
         at_end = self._at_end
-        self.setPlainText("")
-        if self._messages:
-            self.appendHtml("".join(self._to_html(level, text) for level, text in self._messages))
+        self._show_messages()
         scroll_bar.setValue(scroll_bar.maximum() if at_end else position)
 
     def append_message(self, level: int, text: str) -> None:
         self._messages.append((level, text))
-        self.appendHtml(self._to_html(level, text))
+        if self._is_displayed(level, text):
+            self.appendHtml(self._to_html(level, text))
+
+    def set_filter(self, level: int, text: str) -> None:
+        """Display only the messages of at least ``level`` that contain ``text``; the others are kept.
+
+        The selected message, or else the first one in view, stays in view: a match found in the filtered
+        messages can be read among the others once the filter is removed.
+        """
+        text = text.casefold()
+        if (level, text) == (self._filter_level, self._filter_text):
+            return
+        message = self._message_in_view()
+        self._filter_level, self._filter_text = level, text
+        self._show_messages()
+        scroll_bar = self.verticalScrollBar()
+        if message is None:
+            scroll_bar.setValue(scroll_bar.maximum())
+        else:
+            block = self._block_of(message)
+            self.setTextCursor(QTextCursor(self.document().findBlockByNumber(block)))
+            scroll_bar.setValue(block)
+
+    def set_search(self, text: str) -> bool:
+        """Highlight ``text`` and select its first match, from the selection or else from the first line in view."""
+        self._highlighter.set_text(text)
+        start = self.textCursor()
+        start.setPosition(start.selectionStart() if start.hasSelection() else self.firstVisibleBlock().position())
+        return self._select_match(start)
+
+    def find_match(self, backward: bool = False) -> bool:
+        """Select the next match of the searched text, or the previous one."""
+        return self._select_match(self.textCursor(), backward)
+
+    def _select_match(self, start: QTextCursor, backward: bool = False) -> bool:
+        """Select the first match from ``start``, going on from the other end; return False if there is none."""
+        text = self._highlighter.text
+        if not text:
+            return False
+        flags = QTextDocument.FindBackward if backward else QTextDocument.FindFlag(0)
+        match = self.document().find(text, start, flags)
+        if match.isNull():
+            start.movePosition(QTextCursor.End if backward else QTextCursor.Start)
+            match = self.document().find(text, start, flags)
+        if match.isNull():
+            return False
+        self.setTextCursor(match)
+        return True
 
     def wheelEvent(self, event) -> None:
         if not event.modifiers() & Qt.ControlModifier:
@@ -98,6 +170,44 @@ class LogConsole(QPlainTextEdit):
         if steps:
             self.set_zoom(self._zoom + steps)
         event.accept()
+
+    def _is_displayed(self, level: int, text: str) -> bool:
+        return level >= self._filter_level and self._filter_text in text.casefold()
+
+    def _show_messages(self) -> None:
+        """Write again the messages that pass the filter, in the colours of the theme."""
+        self.setPlainText("")
+        shown = [self._to_html(level, text) for level, text in self._messages if self._is_displayed(level, text)]
+        if shown:
+            self.appendHtml("".join(shown))
+
+    def _message_in_view(self) -> Optional[int]:
+        """The index of the selected message, or of the first one in view; None when the end is followed."""
+        cursor = self.textCursor()
+        if cursor.hasSelection():
+            block = self.document().findBlock(cursor.selectionStart()).blockNumber()
+        elif self._at_end:
+            return None
+        else:
+            block = self.firstVisibleBlock().blockNumber()
+        # Counted from the end: the document drops its first lines when it is full
+        first = self.blockCount()
+        for index in range(len(self._messages) - 1, -1, -1):
+            level, text = self._messages[index]
+            if self._is_displayed(level, text):
+                first -= text.count("\n") + 1
+                if first <= block:
+                    return index
+        return 0  # its message is no longer kept
+
+    def _block_of(self, message: int) -> int:
+        """The first line of ``message``, or of the next one displayed."""
+        lines = sum(
+            text.count("\n") + 1
+            for level, text in itertools.islice(self._messages, message, None)
+            if self._is_displayed(level, text)
+        )
+        return max(0, self.blockCount() - max(1, lines))
 
     def _note_scroll_position(self, value: int) -> None:
         self._at_end = value == self.verticalScrollBar().maximum()

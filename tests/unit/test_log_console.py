@@ -3,11 +3,12 @@
 import configparser
 import logging
 import sys
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QPalette, QWheelEvent
+from PySide6.QtGui import QColor, QPalette, QTextCursor, QWheelEvent
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from TheAntFarm.log_console import LogConsole
@@ -66,6 +67,8 @@ class TestColors:
 
         for color in (LogConsole.DARK_COLORS if dark else LogConsole.LIGHT_COLORS).values():
             assert contrast(QColor(color), background) >= 4.5
+        placeholder = app.setPalette.call_args.args[0].color(QPalette.PlaceholderText)
+        assert contrast(placeholder, background) >= 4.5
 
     def test_a_theme_change_colours_the_messages_already_shown(self, console):
         console.append_message(logging.INFO, "first")
@@ -184,6 +187,7 @@ class TestWindow:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = Ui_MainWindow()
         ui_manager.ui.setupUi(window)
+        ui_manager._add_console_bar()
         yield ui_manager
         window.deleteLater()
 
@@ -276,3 +280,280 @@ class TestZoomSetting:
         app_settings.read_all_app_settings()
 
         assert app_settings.console_zoom == zoom
+
+
+MESSAGES = (
+    (logging.DEBUG, "TX: G1 X1"),
+    (logging.INFO, "Threads started"),
+    (logging.ERROR, "ALARM:1\nTraceback"),
+    (logging.INFO, "Machine homed"),
+    (logging.WARNING, "Alarm cleared"),
+)
+
+
+@pytest.fixture
+def filled(console):
+    for level, text in MESSAGES:
+        console.append_message(level, text)
+    return console
+
+
+class TestFilter:
+    @pytest.mark.parametrize(
+        "level, text, expected",
+        [
+            (logging.WARNING, "", ["ALARM:1", "Traceback", "Alarm cleared"]),
+            (logging.NOTSET, "alarm", ["ALARM:1", "Traceback", "Alarm cleared"]),
+            (logging.ERROR, "alarm", ["ALARM:1", "Traceback"]),
+            (logging.NOTSET, "no such text", [""]),
+        ],
+    )
+    def test_only_the_matching_messages_are_displayed(self, filled, level, text, expected):
+        filled.set_filter(level, text)
+
+        assert filled.toPlainText().split("\n") == expected
+
+    def test_the_same_filter_again_keeps_the_selection(self, filled):
+        filled.set_search("homed")
+
+        filled.set_filter(logging.NOTSET, "")
+
+        assert filled.textCursor().selectedText() == "homed"
+
+    def test_hidden_messages_come_back(self, filled):
+        everything = filled.toPlainText()
+        filled.set_filter(logging.CRITICAL, "")
+        filled.append_message(logging.INFO, "arrived while hidden")
+
+        assert filled.toPlainText() == ""
+        filled.set_filter(logging.NOTSET, "")
+        assert filled.toPlainText() == everything + "\narrived while hidden"
+
+    def test_new_messages_and_a_theme_change_follow_the_filter(self, filled):
+        filled.set_filter(logging.ERROR, "")
+        filled.append_message(logging.INFO, "hidden")
+        filled.append_message(logging.ERROR, "error:9")
+        filled.set_dark_theme(False)
+
+        assert filled.toPlainText().split("\n") == ["ALARM:1", "Traceback", "error:9"]
+
+    @pytest.fixture
+    def long_log(self, console):
+        for number in range(300):
+            console.append_message(logging.ERROR if number == 100 else logging.INFO, f"line {number}\nmore")
+        return console
+
+    def test_a_match_found_in_the_filtered_messages_stays_in_view(self, long_log, qapp):
+        long_log.set_filter(logging.ERROR, "")
+        assert long_log.set_search("more")
+
+        long_log.set_filter(logging.NOTSET, "")
+        qapp.processEvents()
+
+        assert long_log.firstVisibleBlock().text() == "line 100"
+
+    def test_the_first_message_in_view_stays_in_view(self, long_log, qapp):
+        long_log.verticalScrollBar().setValue(80)
+
+        long_log.set_filter(logging.NOTSET, "line")
+        qapp.processEvents()
+
+        assert long_log.firstVisibleBlock().text() == "line 40"
+
+    def test_the_end_is_still_followed(self, long_log, qapp):
+        long_log.set_filter(logging.INFO, "")
+        qapp.processEvents()
+
+        assert long_log.verticalScrollBar().value() == long_log.verticalScrollBar().maximum()
+
+    def test_the_place_is_kept_when_the_console_is_full(self, console, qapp):
+        console.setMaximumBlockCount(50)
+        for number in range(80):
+            console.append_message(logging.INFO, f"line {number}")
+        console.verticalScrollBar().setValue(20)
+        line = console.firstVisibleBlock().text()
+
+        console.set_filter(logging.INFO, "")
+        qapp.processEvents()
+
+        assert console.firstVisibleBlock().text() == line
+
+    def test_a_line_whose_message_is_no_longer_kept(self, qapp, monkeypatch):
+        monkeypatch.setattr(LogConsole, "MAX_MESSAGES", 30)
+        console = LogConsole()
+        console.resize(600, 120)
+        console.show()
+        for number in range(60):
+            console.append_message(logging.INFO, f"line {number}")
+        console.verticalScrollBar().setValue(5)
+
+        console.set_filter(logging.INFO, "")
+        qapp.processEvents()
+
+        assert console.firstVisibleBlock().text() == "line 30"
+
+
+class TestSearch:
+    @staticmethod
+    def _highlighted(console):
+        result = []
+        block = console.document().begin()
+        while block.isValid():
+            result += [block.text()[f.start : f.start + f.length] for f in block.layout().formats()]
+            block = block.next()
+        return result
+
+    def test_every_match_is_highlighted_also_in_new_messages(self, filled):
+        filled.set_search("alarm")
+        filled.append_message(logging.INFO, "Alarm (again)")
+        assert self._highlighted(filled) == ["ALARM", "Alarm", "Alarm"]
+
+        filled.set_search("(")
+        assert self._highlighted(filled) == ["("]
+        filled.set_search("")
+        assert self._highlighted(filled) == []
+
+    def test_next_and_previous_go_round(self, filled):
+        filled.moveCursor(QTextCursor.Start)
+
+        def selected():
+            return filled.textCursor().selectedText()
+
+        assert filled.set_search("alarm") and selected() == "ALARM"
+        assert filled.find_match() and selected() == "Alarm"
+        assert filled.find_match() and selected() == "ALARM"
+        assert filled.find_match(backward=True) and selected() == "Alarm"
+
+    def test_typing_more_letters_stays_on_the_same_match(self, filled):
+        filled.moveCursor(QTextCursor.Start)
+        filled.set_search("alarm")
+        filled.set_search("alarm:")
+
+        assert filled.textCursor().selectedText() == "ALARM:"
+
+    def test_a_new_search_starts_from_the_lines_in_view(self, console):
+        for number in range(100):
+            console.append_message(logging.INFO, f"line {number}")
+        console.verticalScrollBar().setValue(50)
+
+        console.set_search("line")
+
+        assert console.textCursor().block().text() == "line 50"
+
+    def test_clearing_the_search_does_not_scroll(self, console):
+        for number in range(100):
+            console.append_message(logging.INFO, f"line {number}")
+        console.set_search("line 3")
+        console.verticalScrollBar().setValue(60)
+
+        assert not console.set_search("")
+        assert not console.find_match()
+        assert console.verticalScrollBar().value() == 60
+
+    def test_nothing_found_does_not_scroll(self, console):
+        for number in range(100):
+            console.append_message(logging.INFO, f"line {number}")
+        console.verticalScrollBar().setValue(10)
+
+        assert not console.set_search("no such text")
+        assert console.verticalScrollBar().value() == 10
+
+
+class TestBar:
+    @pytest.fixture
+    def window(self, qapp):
+        from ui_the_ant_farm import Ui_MainWindow
+
+        window = QMainWindow()
+        ui_manager = UiManager.__new__(UiManager)
+        ui_manager.ui = Ui_MainWindow()
+        ui_manager.ui.setupUi(window)
+        ui_manager._add_console_bar()
+        ui_manager.hide_show_console()
+        for level, text in MESSAGES:
+            ui_manager.ui.logging_plain_te.append_message(level, text)
+        yield ui_manager.ui
+        window.deleteLater()
+
+    def test_it_is_added_when_the_window_is_built(self, qapp):
+        module = "TheAntFarm.ui_manager.ui_manager"
+        parts = ("VisualLayer", "UiViewLoadLayerTab", "UiCreateJobLayerTab", "UiControlTab", "UiAlignTab")
+        parts += ("UiSettingsPreferencesTab", "UiAbout")
+        ui = MagicMock()
+        ui.actionHide_Show_Console.isChecked.return_value = True
+        with patch.multiple(module, **{name: MagicMock() for name in parts}):
+            with patch.object(UiManager, "apply_initial_window_settings"):
+                UiManager(MagicMock(), ui, MagicMock(), MagicMock(), MagicMock())
+
+        ui.status_bar.addPermanentWidget.assert_called_once_with(ui.log_console_bar)
+        assert not ui.log_console_bar.isHidden()
+        ui.log_console_bar.deleteLater()
+
+    def test_the_smallest_window_has_room_for_the_machine_column(self, window, qapp):
+        window.main_tab_widget.setCurrentWidget(window.control_tab)
+        window.action_console_search.trigger()
+        main_window = window.central_widget.window()
+        main_window.resize(main_window.minimumSize())
+        main_window.show()
+        qapp.processEvents()
+
+        assert window.log_console_bar.isVisible()
+        assert window.connection_box.height() >= window.connection_box.sizeHint().height()
+
+    def test_the_level_filters_at_once(self, window):
+        bar = window.log_console_bar
+        bar.level_cb.setCurrentIndex(bar.level_cb.findData(logging.ERROR))
+
+        assert window.logging_plain_te.toPlainText() == "ALARM:1\nTraceback"
+
+    def test_the_text_filters_after_a_pause_or_with_enter(self, window, qtbot):
+        console, bar = window.logging_plain_te, window.log_console_bar
+        everything = console.toPlainText()
+        bar.filter_le.setText("homed")
+        assert console.toPlainText() == everything
+        qtbot.waitUntil(lambda: console.toPlainText() == "Machine homed", timeout=3000)
+
+        bar.filter_le.setText("cleared")
+        QTest.keyClick(bar.filter_le, Qt.Key_Return)
+        assert console.toPlainText() == "Alarm cleared"
+
+    def test_search_keys_and_buttons(self, window):
+        console, bar = window.logging_plain_te, window.log_console_bar
+
+        def line():
+            return console.textCursor().block().text()
+
+        console.moveCursor(QTextCursor.Start)
+        bar.search_le.setText("alarm")
+        QTest.keyClick(bar.search_le, Qt.Key_Return)
+        assert line() == "ALARM:1"
+        QTest.keyClick(bar.search_le, Qt.Key_Return)
+        assert line() == "Alarm cleared"
+        QTest.keyClick(bar.search_le, Qt.Key_Return, Qt.ShiftModifier)
+        assert line() == "ALARM:1"
+        bar.next_tb.click()
+        assert line() == "Alarm cleared"
+        bar.previous_tb.click()
+        assert line() == "ALARM:1"
+
+    def test_not_found_is_said_and_escape_clears(self, window, qtbot):
+        bar = window.log_console_bar
+        bar.search_le.setText("no such text")
+        qtbot.waitUntil(lambda: bar.result_la.text() == "Not found", timeout=3000)
+
+        QTest.keyClick(bar.search_le, Qt.Key_Escape)
+
+        assert bar.search_le.text() == ""
+        qtbot.waitUntil(lambda: bar.result_la.text() == "", timeout=3000)
+
+    def test_the_search_entry_shows_a_hidden_console(self, window):
+        assert window.log_console_bar.isHidden()
+
+        window.action_console_search.trigger()
+
+        assert window.actionHide_Show_Console.isChecked()
+        assert not window.log_console_bar.isHidden() and not window.logging_plain_te.isHidden()
+
+        window.log_console_bar.search_le.setText("old")
+        window.action_console_search.trigger()
+        assert window.log_console_bar.search_le.selectedText() == "old"
