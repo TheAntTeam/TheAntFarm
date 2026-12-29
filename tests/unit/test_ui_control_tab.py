@@ -6,6 +6,7 @@ Tests focus on the simplified gcode table row selection behavior.
 from unittest.mock import Mock, patch
 
 import pytest
+from PySide6.QtCore import QObject
 
 
 @pytest.mark.usefixtures("qapp")
@@ -398,6 +399,7 @@ class TestSerialRow:
         ui_tab.enable_override_elements = Mock()
         ui_tab.clear_override_readout = Mock()
         ui_tab.close_rejected_line_prompt = Mock()
+        ui_tab.enable_gcode_rb = Mock()
         return ui_tab
 
     @staticmethod
@@ -496,3 +498,27 @@ class TestJobRunning:
         tab.enable_after_send()
         assert tab.job_running is False
         window.deleteLater()
+
+    def test_a_disconnection_ends_it_and_frees_the_file_list(self, ui_tab):
+        ui_tab.ctrl_layer = Mock()
+        ui_tab.rejected_line_prompt = None
+        ui_tab.enable_control_jog_elements = Mock()
+        ui_tab.enable_override_elements = Mock()
+        ui_tab.clear_override_readout = Mock()
+        QObject.__init__(ui_tab)
+        ui_tab.disable_during_send()
+
+        ui_tab.act_on_disconnection()
+
+        assert ui_tab.job_running is False
+        ui_tab.enable_gcode_rb.assert_called_with(True)
+
+    @pytest.mark.parametrize("connected", [True, False])
+    def test_the_machine_buttons_follow_the_connection_after_a_stop(self, ui_tab, connected):
+        """The end of a stop can arrive after the disconnection."""
+        ui_tab.serial_connection_status = connected
+
+        ui_tab.end_stop()
+
+        for button in (ui_tab.ui.unlock_tb, ui_tab.ui.homing_tb, ui_tab.ui.tool_change_tb):
+            button.setEnabled.assert_called_once_with(connected)

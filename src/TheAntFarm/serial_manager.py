@@ -98,6 +98,7 @@ class SerialWorker(QObject):
             self.update_console_text_s.emit("Opening " + port)
             try:
                 self._select_port(port)
+                self._discard_unsent()
                 self.serial_port.setPortName(port)
                 if self.serial_port.open(QIODevice.ReadWrite):
                     self.serial_port.setBaudRate(baud_rate)
@@ -112,6 +113,12 @@ class SerialWorker(QObject):
         else:
             self.update_console_text_s.emit("No port selected.")
             self.open_port_s.emit(False)
+
+    def _discard_unsent(self) -> None:
+        """Forget the lines queued while the port was closed: they belong to a job of the last connection."""
+        while not self.serialTxQueue.empty():
+            self.serialTxQueue.get()
+        self.residual_string = ""
 
     @Slot()
     def close_port(self):
