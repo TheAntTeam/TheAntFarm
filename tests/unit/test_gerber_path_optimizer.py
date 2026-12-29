@@ -81,6 +81,22 @@ class TestGerberPathOptimizer:
         result = opt.optimize(start_point=(0.5, 0.5))
         assert len(result) == 2
 
+    def test_order_gives_the_old_position_of_every_line(self):
+        lines = [
+            LineString([(20, 0), (21, 0)]),
+            LineString([(1, 0), (0, 0)]),
+            LineString([(10, 0), (11, 0)]),
+        ]
+        opt = GerberPathOptimizer(lines)
+        result = opt.optimize()
+        assert opt.order == [1, 2, 0]
+        assert all(new_line.equals(lines[old_index]) for new_line, old_index in zip(result, opt.order))
+
+    def test_order_of_a_second_run_replaces_the_first(self, optimizer):
+        optimizer.optimize()
+        optimizer.optimize()
+        assert sorted(optimizer.order) == [0, 1, 2]
+
     def test_optimize_all_reachable(self, optimizer):
         dists = optimizer.optimize()
         assert len(dists) == optimizer.num_lines

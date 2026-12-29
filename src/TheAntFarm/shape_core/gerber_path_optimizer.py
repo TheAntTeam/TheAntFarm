@@ -31,14 +31,19 @@ class GerberPathOptimizer:
 
         self.num_lines = len(lines)
         self.visited = [False] * self.num_lines
+        # Filled by optimize(): order[n] is the position in ``lines`` of the n-th optimized line
+        self.order: List[int] = []
 
     def optimize(self, start_point: Tuple[float, float] = (0.0, 0.0)) -> List[LineString]:
         """
         Reorders and potentially reverses the lines to minimize travel distance.
 
+        The positions the lines had before are left in ``self.order``.
+
         :param start_point: The starting position of the tool (default: 0,0).
         :return: Optimized list of LineString objects.
         """
+        self.order = []
         if not self.lines:
             return []
 
@@ -86,6 +91,7 @@ class GerberPathOptimizer:
             is_start_closer = nearest_flat_idx % 2 == 0
 
             line = self.lines[line_idx]
+            self.order.append(int(line_idx))
 
             if is_start_closer:
                 # A -> B
