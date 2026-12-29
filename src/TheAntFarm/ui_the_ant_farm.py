@@ -4638,7 +4638,7 @@ class Ui_MainWindow(object):
         self.logging_plain_te.setObjectName(u"logging_plain_te")
         sizePolicy11.setHeightForWidth(self.logging_plain_te.sizePolicy().hasHeightForWidth())
         self.logging_plain_te.setSizePolicy(sizePolicy11)
-        self.logging_plain_te.setMinimumSize(QSize(0, 40))
+        self.logging_plain_te.setMinimumSize(QSize(0, 34))
         self.logging_plain_te.setMaximumSize(QSize(16777215, 200))
         self.logging_plain_te.setReadOnly(True)
         self.logging_plain_te.setMaximumBlockCount(20000)
