@@ -28,6 +28,16 @@ class TestSerialManager:
         serial_manager.serial_port.setBaudRate.assert_called_once_with(115200)
         serial_manager.serial_port.setPortName.assert_called_once_with("COM1")
 
+    def test_a_new_connection_forgets_the_lines_of_the_last_one(self, serial_manager):
+        """A line queued while the port was closed must not reach the machine."""
+        serial_manager.serialTxQueue.put("G1 X10\n")
+        serial_manager.residual_string = "o"
+
+        serial_manager.open_port("COM1", 115200)
+
+        assert serial_manager.serialTxQueue.empty()
+        assert serial_manager.residual_string == ""
+
     def test_disconnect(self, serial_manager):
         """Test disconnecting from serial port"""
         # Setup mock port name

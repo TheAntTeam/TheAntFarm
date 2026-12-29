@@ -755,6 +755,92 @@ class TestStopWaitsForTheHold:
         assert "Machine stopped (Hold:0): soft reset" in caplog.messages
 
 
+class TestJobEndsOnDisconnection:
+    """A job is never resumed after a disconnection (#146)."""
+
+    @pytest.fixture
+    def rig(self, worker):
+        worker.init_timers()
+        rig = StreamRig(worker, JOB)
+        rig.run_until_line(4)
+        rig.sent()
+        return rig
+
+    @staticmethod
+    def _reconnect(worker) -> None:
+        worker.on_controller_connection(False)
+        worker.on_controller_connection(True)
+
+    def test_an_answer_after_a_reconnection_sends_no_line(self, worker, rig):
+        self._reconnect(worker)
+
+        rig.feed("ok\n", "ok\n")
+
+        assert rig.sent() == []
+        assert worker.sending_file is False
+
+    def test_the_elapsed_time_stops(self, worker, rig):
+        assert worker.progress_timer.isActive()
+
+        worker.on_controller_connection(False)
+
+        assert not worker.progress_timer.isActive()
+
+    def test_the_user_is_told_and_the_machine_gets_nothing(self, worker, rig):
+        worker.on_controller_connection(False)
+
+        assert rig.console[-1] == "Connection closed. Job ended."
+        assert rig.realtime == []
+
+    def test_nothing_is_told_without_a_job(self, worker):
+        worker.init_timers()
+        rig = StreamRig(worker)
+
+        worker.on_controller_connection(False)
+
+        assert rig.console == []
+
+    def test_a_job_waiting_for_the_end_of_the_moves_does_not_stop_the_machine_later(self, worker, rig):
+        rig.feed(*["ok\n"] * len(JOB))
+        assert worker.eof_wait_for_idle is True
+
+        self._reconnect(worker)
+        rig.status("Idle")
+
+        assert rig.stops == []
+        assert worker.eof_wait_for_idle is False
+
+    def test_a_tool_change_does_not_go_on(self, worker):
+        worker.init_timers()
+        rig = StreamRig(worker, ["M6\n", "G0 X1.000\n"])
+        rig.feed("ok\n")
+        assert worker.macro_on is True
+        rig.sent()
+
+        self._reconnect(worker)
+        rig.feed("ok\n")
+
+        assert worker.macro_on is False
+        assert rig.sent() == []
+
+    def test_the_stop_of_the_next_job_resets_the_machine_after_a_tool_change(self, worker, rig):
+        worker.send_soft_reset = False  # as during a tool change
+
+        worker.on_controller_connection(False)
+
+        assert worker.send_soft_reset is True
+
+    def test_the_next_job_starts_from_its_first_line(self, worker, rig):
+        self._reconnect(worker)
+
+        worker.send_gcode_lines(list(JOB))
+        rig.feed("ok\n")
+
+        assert rig.sent() == JOB[:2]
+        assert worker.buffered_cmds == [JOB[1]]
+        assert worker.buffered_line_numbers == [2]
+
+
 class TestStateChangeLog:
     """The machine state is logged when it changes, not on every status report."""
 

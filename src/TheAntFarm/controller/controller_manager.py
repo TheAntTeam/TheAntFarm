@@ -50,6 +50,7 @@ class ControllerWorker(ControllerSignals):
         self.align_controller = AlignController(self.settings)
 
         self.send_tool_change_s.connect(self.start_tool_change)
+        self.connection_closed_s.connect(self.end_job_on_disconnection)
 
         self.poll_timer = None
         self.camera_timer = None
@@ -124,11 +125,24 @@ class ControllerWorker(ControllerSignals):
             self.poll_timer.start()
         else:
             self.poll_timer.stop()
-            self._clear_rejected_line()
             self.override_targets.clear()
             self.logged_state = ""
-            if self.reset_pending:
-                self._finish_stop(send_reset=False)
+            self.connection_closed_s.emit()
+
+    @Slot()
+    def end_job_on_disconnection(self) -> None:
+        """End the job, if any: it is never resumed, as the machine may have restarted and lost its state.
+
+        ``on_controller_connection`` runs in the GUI thread. The job and its timers belong to the control
+        thread, so this is reached through a signal, after the answers of the machine already received.
+        """
+        if self.sending_file or self.eof_wait_for_idle:
+            message = "Connection closed. Job ended."
+            logger.warning(message)
+            self.update_console_text_s.emit(message)
+        self._clear_job()
+        if self.reset_pending:
+            self._finish_stop(send_reset=False)
 
     def init_timers(self):
         self.poll_timer = QTimer()
@@ -783,14 +797,21 @@ class ControllerWorker(ControllerSignals):
         self.stop_gcode_file()
 
     def stop_gcode_file(self):
-        self.sending_file = False
-        self._clear_rejected_line()
-        if self.progress_timer is not None:
-            self.progress_timer.stop()
         if self.send_soft_reset:
             self._hold_then_reset()
         else:
             self.stop_done_s.emit()
+        self._clear_job()
+
+    def _clear_job(self) -> None:
+        """Forget the job, so that no later answer of the machine can make it go on."""
+        self.sending_file = False
+        self.eof_wait_for_idle = False
+        self.macro_on = False
+        self.macro_obj = None
+        self._clear_rejected_line()
+        if self.progress_timer is not None:
+            self.progress_timer.stop()
         self.send_soft_reset = True
         self.file_progress = 0.0
         self.cmds_to_ack = 0

@@ -740,9 +740,9 @@ class UiControlTab(QObject):
     def enable_after_send(self):
         self.job_running = False
         self.ui.stop_tb.setEnabled(False)
-        self.ui.unlock_tb.setEnabled(True)
-        self.ui.homing_tb.setEnabled(True)
-        self.ui.tool_change_tb.setEnabled(True)
+        self.ui.unlock_tb.setEnabled(self.serial_connection_status)
+        self.ui.homing_tb.setEnabled(self.serial_connection_status)
+        self.ui.tool_change_tb.setEnabled(self.serial_connection_status)
         checked_row = self.get_selected_file()
         if self.serial_connection_status and checked_row >= 0:
             self.ui.play_tb.setEnabled(True)
@@ -908,15 +908,29 @@ class UiControlTab(QObject):
                 self.ui.serial_te.append("No serial port selected: connect the machine and press Refresh.")
                 return
             self.ui_serial_open_s.emit(port, int(baud))
-        else:
+        elif not self.job_running or self._confirm_disconnection():
+            self.disconnect_machine()
+
+    def _confirm_disconnection(self) -> bool:
+        """Ask before a disconnection that ends the running job."""
+        return self._confirm(
+            "Disconnect",
+            "A job is running. Disconnect and end it?",
+            "The job cannot be resumed. Disconnecting does not stop the machine: it may finish the moves it has "
+            "already received, and the spindle may stay on.\n\nTo stop the machine, press Cancel and then Stop.",
+            "Disconnect",
+        )
+
+    def disconnect_machine(self) -> None:
+        """Close the port; the connection may already be lost, also while the user was being asked."""
+        if self.serial_connection_status:
             self.ui_serial_close_s.emit()
             self.act_on_disconnection()
 
     @Slot()
     def close_for_error(self) -> None:
         """Disconnect after too many serial errors; never connect, even if the signal arrives late."""
-        if self.serial_connection_status:
-            self.handle_connect_button()
+        self.disconnect_machine()
 
     @Slot(bool)
     def act_on_connection(self, connection_status):
@@ -943,6 +957,8 @@ class UiControlTab(QObject):
         self.close_rejected_line_prompt()
         self.controlWo.reset_controller_status_s.emit()
         self.serial_connection_status = False
+        self.job_running = False
+        self.enable_gcode_rb(True)
         self.ui.connect_pb.setText("Connect")
         self.enable_connection_elements(connected=False)
         self.ui.status_l.setText("Not Connected")
