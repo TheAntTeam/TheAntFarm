@@ -18,6 +18,7 @@ class SerialWorker(QObject):
     get_port_list_s = Signal(list, list)
     close_for_error_s = Signal()
     set_simulator_s = Signal(bool, float)
+    set_error_thresholds_s = Signal(int, int)
 
     def __init__(self, serial_rx_queue, serial_tx_queue):
         super(SerialWorker, self).__init__()
@@ -44,6 +45,7 @@ class SerialWorker(QObject):
         self._warning_threshold = 3  # Log errors after this many consecutive errors
         self._critical_threshold = 10  # Close port after this many consecutive errors
         self._last_error_type = None
+        self.set_error_thresholds_s.connect(self.set_error_thresholds)
 
     @Slot()
     def get_port_list(self):
@@ -78,6 +80,12 @@ class SerialWorker(QObject):
         self.simulator_speed = speed
         if self.simulated_port is not None:
             self.simulated_port.speed = speed
+
+    @Slot(int, int)
+    def set_error_thresholds(self, warning: int, critical: int) -> None:
+        """Set after how many consecutive errors to warn and to close the port; 0 acts on the first, as 1 does."""
+        self._warning_threshold = warning
+        self._critical_threshold = critical
 
     def _select_port(self, port: str) -> None:
         """Use the simulator for its port name and the hardware port for any other."""

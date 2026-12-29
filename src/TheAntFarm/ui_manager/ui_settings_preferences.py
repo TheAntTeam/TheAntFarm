@@ -16,6 +16,7 @@ class UiSettingsPreferencesTab(QObject):
     load_gcoder_cfg_s = Signal()
     save_all_settings_s = Signal()
     grbl_simulator_settings_changed_s = Signal(bool, float)
+    serial_error_thresholds_changed_s = Signal(int, int)
 
     LAYER_TAGS = ("top", "bottom", "profile", "drill", "nc_top", "nc_bottom")
     LAYER_COLORS_TITLE = "LAYER COLORS ({} THEME)"
@@ -400,10 +401,7 @@ class UiSettingsPreferencesTab(QObject):
         self.app_settings.layer_color.update(self.pending_layer_colors[True])
         self.app_settings.layer_color_light.update(self.pending_layer_colors[False])
 
-        # Save serial error thresholds to app settings
-        self.app_settings.serial_error_warning_threshold = self.ui.serial_error_warning_threshold_sb.value()
-        self.app_settings.serial_error_critical_threshold = self.ui.serial_error_critical_threshold_sb.value()
-
+        self.save_serial_error_thresholds()
         self.save_grbl_simulator_settings()
         for name in self.app_settings.CONFIRMATIONS:
             setattr(self.app_settings, name, getattr(self.ui, name + "_chb").isChecked())
@@ -418,6 +416,16 @@ class UiSettingsPreferencesTab(QObject):
         self.save_all_settings_s.emit()
         self.ui.status_bar.showMessage("Settings/Preferences saved.")
         self.reset_focus_lost()
+
+    def save_serial_error_thresholds(self) -> None:
+        """Store the serial error thresholds and announce them when they change."""
+        warning = self.ui.serial_error_warning_threshold_sb.value()
+        critical = self.ui.serial_error_critical_threshold_sb.value()
+        saved = (self.app_settings.serial_error_warning_threshold, self.app_settings.serial_error_critical_threshold)
+        if (warning, critical) != saved:
+            self.app_settings.serial_error_warning_threshold = warning
+            self.app_settings.serial_error_critical_threshold = critical
+            self.serial_error_thresholds_changed_s.emit(warning, critical)
 
     def save_grbl_simulator_settings(self) -> None:
         """Store the GRBL simulator settings and announce them when they change."""
@@ -475,6 +483,4 @@ class UiSettingsPreferencesTab(QObject):
         if warning_threshold > critical_threshold:
             self.ui.serial_error_warning_threshold_sb.setValue(critical_threshold)
             warning_threshold = critical_threshold
-        self.machine_settings.serial_error_warning_threshold = warning_threshold
-        self.machine_settings.serial_error_critical_threshold = critical_threshold
         self.set_focus_lost()

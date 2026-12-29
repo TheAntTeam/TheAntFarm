@@ -375,14 +375,22 @@ class UiControlTab(QObject):
         self.ui.z_step_val_dsb_2.valueChanged.connect(lambda: self.z_update_value(self.ui.z_step_val_dsb_2))
 
     def init_serial_port_cb(self):
-        """Initialize the serial ports' ui elements."""
+        """Initialize the serial ports' ui elements and pass the serial settings to the serial worker."""
         self.apply_simulator_settings(self.app_settings.grbl_simulator_enabled, self.app_settings.grbl_simulator_speed)
+        self.apply_serial_error_thresholds(
+            self.app_settings.serial_error_warning_threshold, self.app_settings.serial_error_critical_threshold
+        )
 
     @Slot(bool, float)
     def apply_simulator_settings(self, enabled: bool, speed: float) -> None:
         """Pass the GRBL simulator settings to the serial worker and refresh the port list."""
         self.serialWo.set_simulator_s.emit(enabled, speed)
         self.handle_refresh_button()
+
+    @Slot(int, int)
+    def apply_serial_error_thresholds(self, warning: int, critical: int) -> None:
+        """Pass the limits of consecutive serial errors to the serial worker."""
+        self.serialWo.set_error_thresholds_s.emit(warning, critical)
 
     @Slot(Od)
     def update_status(self, status_od):
