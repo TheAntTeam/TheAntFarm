@@ -10,6 +10,7 @@ from .ui_about import UiAbout
 from .ui_align_tab import UiAlignTab
 from .ui_control_tab import UiControlTab
 from .ui_create_job_tab_manager import UiCreateJobLayerTab
+from .ui_settings_help import UiSettingsHelp
 from .ui_settings_preferences import UiSettingsPreferencesTab
 from .ui_view_load_layer_tab import UiViewLoadLayerTab
 
@@ -61,6 +62,7 @@ class UiManager(QObject):
             main_win, control_worker, self.vis_align_layer, self.settings.app_settings, style_manager
         )
         self.ui_settings_tab_m = UiSettingsPreferencesTab(ui, control_worker, self.settings)
+        self.ui_settings_help_m = UiSettingsHelp(ui)
         self.ui_about_m = UiAbout(main_win, app_settings=self.settings.app_settings)
 
         self.ui.actionAbout.triggered.connect(self.ui_about_m.show_about_info)

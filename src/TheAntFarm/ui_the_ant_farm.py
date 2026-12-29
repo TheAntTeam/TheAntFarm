@@ -4589,10 +4589,6 @@ class Ui_MainWindow(object):
 
         self.horizontalLayout_24.addItem(self.horizontalSpacer_18)
 
-        self.horizontalSpacer_12 = QSpacerItem(623, 20, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
-
-        self.horizontalLayout_24.addItem(self.horizontalSpacer_12)
-
         self.settings_sub_tab.addTab(self.alignment_settings_tab, "")
 
         self.verticalLayout_12.addWidget(self.settings_sub_tab)
