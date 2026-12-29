@@ -158,6 +158,32 @@ class TestGrblSimulatorSettings:
         ui_tab.serialWo.refresh_port_list_s.emit.assert_called_once_with()
 
 
+@pytest.mark.usefixtures("qapp")
+class TestSerialErrorThresholds:
+    @staticmethod
+    def _tab(warning=3, critical=10):
+        from TheAntFarm.ui_manager.ui_control_tab import UiControlTab
+
+        ui_tab = UiControlTab.__new__(UiControlTab)
+        ui_tab.serialWo = Mock()
+        ui_tab.app_settings = Mock(serial_error_warning_threshold=warning, serial_error_critical_threshold=critical)
+        return ui_tab
+
+    def test_startup_applies_the_stored_thresholds(self):
+        ui_tab = self._tab(warning=5, critical=20)
+
+        ui_tab.init_serial_port_cb()
+
+        ui_tab.serialWo.set_error_thresholds_s.emit.assert_called_once_with(5, 20)
+
+    def test_new_thresholds_reach_the_serial_worker(self):
+        ui_tab = self._tab()
+
+        ui_tab.apply_serial_error_thresholds(1, 2)
+
+        ui_tab.serialWo.set_error_thresholds_s.emit.assert_called_once_with(1, 2)
+
+
 class TestRejectedLinePrompt:
     """The user decides how a job on hold for a rejected line goes on."""
 

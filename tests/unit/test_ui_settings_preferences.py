@@ -213,6 +213,39 @@ class TestResetSerialErrorThresholds:
         mock_ui.serial_error_warning_threshold_sb.setValue.assert_called()
 
 
+class TestSaveSerialErrorThresholds:
+    @staticmethod
+    def _edit(mock_ui, warning, critical):
+        mock_ui.serial_error_warning_threshold_sb.value.return_value = warning
+        mock_ui.serial_error_critical_threshold_sb.value.return_value = critical
+
+    @pytest.mark.parametrize("thresholds", [(1, 10), (5, 20), (0, 0)])
+    def test_saving_new_thresholds_stores_and_announces_them(
+        self, settings_tab, mock_ui, mock_settings, qtbot, thresholds
+    ):
+        self._edit(mock_ui, *thresholds)
+
+        with qtbot.waitSignal(settings_tab.serial_error_thresholds_changed_s, timeout=1000) as blocker:
+            settings_tab.save_settings_preferences()
+
+        app_settings = mock_settings.app_settings
+        assert blocker.args == list(thresholds)
+        assert (app_settings.serial_error_warning_threshold, app_settings.serial_error_critical_threshold) == thresholds
+
+    def test_saving_unchanged_thresholds_announces_nothing(self, settings_tab, mock_ui, qtbot):
+        self._edit(mock_ui, 5, 10)
+
+        with qtbot.assertNotEmitted(settings_tab.serial_error_thresholds_changed_s):
+            settings_tab.save_settings_preferences()
+
+    def test_editing_without_saving_announces_nothing(self, settings_tab, mock_settings, qtbot):
+        with qtbot.assertNotEmitted(settings_tab.serial_error_thresholds_changed_s):
+            settings_tab.set_serial_error_thresholds(1, 2)
+
+        assert settings_tab.has_unsaved_changes()
+        assert mock_settings.app_settings.serial_error_critical_threshold == 10
+
+
 class TestResetJobsCommonInitialSettings:
     def test_reset_jobs_common_initial_settings_x(self, settings_tab, mock_ui, mock_settings):
         mock_settings.jobs_settings.jobs_settings_od["common"]["mirroring_axis"] = "x"
