@@ -813,6 +813,8 @@ class TestJobEndsOnDisconnection:
     def test_a_tool_change_does_not_go_on(self, worker):
         worker.init_timers()
         rig = StreamRig(worker, ["M6\n", "G0 X1.000\n"])
+        rig.status("Idle")
+        rig.status("Idle")
         rig.feed("ok\n")
         assert worker.macro_on is True
         rig.sent()
