@@ -241,6 +241,23 @@ class TestExecuteGerberInvalidIds:
         assert tool_path.paths
         assert all(0 <= path_id < len(tool_path.paths) for path_id in tool_path.invalid_ids)
 
+    @pytest.mark.parametrize("close_pads", [(0, 0), (10, 10), (20, 20), (30, 0)])
+    def test_invalid_path_encloses_the_pads_too_close(self, close_pads):
+        """The path optimizer reorders the paths: the flagged one must still be the one around two pads."""
+        corners = [(20, 20), (10, 10), (0, 0), (30, 0)]
+        corners.append((close_pads[0] + 1.2, close_pads[1]))  # 0.2 mm from its neighbour, with a 0.5 mm tool
+        pads = [shg.box(x, y, x + 1, y + 1) for x, y in corners]
+        machine_path = MachinePath("test_gerber", "gerber")
+        machine_path.cfg.update({"tool_diameter": 0.5, "passages": 1})
+        machine_path.load_geom([_GeomStub(pad) for pad in pads])
+
+        machine_path.execute_gerber()
+
+        tool_path = machine_path.path[0]
+        pads_per_path = [sum(shg.Polygon(path).contains(pad) for pad in pads) for path in tool_path.paths]
+        assert sorted(pads_per_path) == [1, 1, 1, 2]
+        assert tool_path.invalid_ids == [pads_per_path.index(2)]
+
 
 class TestMachinePathOutput:
     """Every generator returns a list of ToolPath."""
