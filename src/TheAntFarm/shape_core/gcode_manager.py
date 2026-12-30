@@ -481,34 +481,24 @@ class GCoder:
         self.gcode.append(self.gcode_comment(txt))
 
     def get_autobed_leveling_code(self, xy_c_l, travel_z, probe_z_min, probe_feed_rate):
-        # todo: change this part using methods to create the GCode
-        abl_cmd_ls = []
-        abl_cmd_s = ""
-        abl_cmd_s += "G01 F" + str(probe_feed_rate) + "\n"  # set probe feed rate
+        """Return the blocks of commands that probe the points, and the number of probes.
 
-        prb_num_todo = 0
-        for coord in xy_c_l:
-            prb_num_todo += 1
-            abl_cmd_s += "G00 Z" + str(travel_z) + "\n"  # get to safety Z Travel
-            abl_cmd_s += "G00 X" + str(coord[0]) + "Y" + str(coord[1]) + "\n"  # go to XY coordinate
-            abl_cmd_s += "G38.2 Z" + str(probe_z_min) + "F" + str(probe_feed_rate) + "\n"  # set probe command
-            abl_cmd_s += "G00 Z" + str(travel_z) + "\n"  # get to safety Z Travel
-            abl_cmd_ls.append(abl_cmd_s)
-            abl_cmd_s = ""
+        The last block probes the centre of the grid and sets there the zero of the Z axis.
+        """
+        feed = " F" + self.format_float(probe_feed_rate)
+        travel = "G00 Z" + self.format_float(travel_z) + "\n"
+        probe = "G38.2 Z" + self.format_float(probe_z_min) + feed + "\n"
 
-        abl_cmd_s = ""
-        abl_cmd_s += "G00 Z" + str(travel_z) + "\n"  # get to safety Z Travel
-        abl_cmd_s += (
-            "G00 X" + str((xy_c_l[0][0] + xy_c_l[-1][0]) / 2.0) + "Y" + str((xy_c_l[0][1] + xy_c_l[-1][1]) / 2.0) + "\n"
-        )
-        abl_cmd_s += "G38.2 Z" + str(probe_z_min) + "F" + str(probe_feed_rate) + "\n"  # set probe command
-        prb_num_todo += 1
-        abl_cmd_s += "G10 P1 L20 Z0\n"  # set Z zero
-        abl_cmd_s += "G00 Z" + str(travel_z) + "\n"  # get to safety Z Travel
-        abl_cmd_s += "G00 X" + str(xy_c_l[0][0]) + "Y" + str(xy_c_l[0][1]) + "\n"  # go 1st XY coordinate
-        abl_cmd_ls.append(abl_cmd_s)
+        def go_to(x, y):
+            return "G00 X" + self.format_float(x) + " Y" + self.format_float(y) + "\n"
 
-        return abl_cmd_ls, prb_num_todo
+        blocks = [travel + go_to(x, y) + probe + travel for x, y in xy_c_l]
+        blocks[0] = "G01" + feed + "\n" + blocks[0]
+
+        first, last = xy_c_l[0], xy_c_l[-1]
+        centre = go_to((first[0] + last[0]) / 2.0, (first[1] + last[1]) / 2.0)
+        blocks.append(travel + centre + probe + "G10 P1 L20 Z0\n" + travel + go_to(*first))
+        return blocks, len(blocks)
 
     def get_macro_code(self, macro_type="M6", to_comment="", local_path=""):
         logger.debug(f"Loading the {macro_type} macro template")

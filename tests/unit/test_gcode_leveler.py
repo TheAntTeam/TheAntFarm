@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from TheAntFarm.shape_core.gcode_manager import GCode, GCodeAlignment, GCodeLeveler, GCodeParser
+from TheAntFarm.shape_core.gcode_manager import GCode, GCodeAlignment, GCodeLeveler, GCodeParser, GCoder
 
 
 def parse(text):
@@ -198,3 +198,20 @@ def test_new_alignment_discards_the_previous_levelling(valid):
     assert parser.recode_gcode() == (
         ["G0 X15.000 Y5.000 Z0.000\n", "G1 X35.000 Y5.000 Z0.000\n"] if valid else ["G0 X5 Y5 Z0\n", "G1 X25 Y5\n"]
     )
+
+
+def test_probing_commands():
+    points = [(0.1 + 0.2, 1e-5), (30.0, 1e-5), (0.1 + 0.2, 20.0), (30.0, 20.0)]
+
+    blocks, probes = GCoder("test", "commander").get_autobed_leveling_code(points, 1.0, -2, 50)
+
+    probe = "G38.2 Z-2.0000 F50.0000\n"
+    travel = "G00 Z1.0000\n"
+    assert probes == 5
+    assert blocks == [
+        "G01 F50.0000\n" + travel + "G00 X0.3000 Y0.0000\n" + probe + travel,
+        travel + "G00 X30.0000 Y0.0000\n" + probe + travel,
+        travel + "G00 X0.3000 Y20.0000\n" + probe + travel,
+        travel + "G00 X30.0000 Y20.0000\n" + probe + travel,
+        travel + "G00 X15.1500 Y10.0000\n" + probe + "G10 P1 L20 Z0\n" + travel + "G00 X0.3000 Y0.0000\n",
+    ]
