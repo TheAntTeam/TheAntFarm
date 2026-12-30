@@ -185,3 +185,16 @@ def test_aligned_vectors_are_levelled():
     points = points_of_line(parser, 1)
     assert points[:, 0] == pytest.approx([20, 30, 35])
     assert points[:, 2] == pytest.approx(slope(points[:, 0], 5))
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_new_alignment_discards_the_previous_levelling(valid):
+    parser = parse("G0 X5 Y5 Z0\nG1 X25 Y5\n")
+    level(parser, slope)
+    alignment = GCodeAlignment(parser.gc)
+    alignment.update_align_info([((0, 0), (10, 0)), ((1, 0), (11, 0)), ((0, 1), (10, 1))] if valid else [])
+
+    assert alignment.apply_align() is valid
+    assert parser.recode_gcode() == (
+        ["G0 X15.000 Y5.000 Z0.000\n", "G1 X35.000 Y5.000 Z0.000\n"] if valid else ["G0 X5 Y5 Z0\n", "G1 X25 Y5\n"]
+    )

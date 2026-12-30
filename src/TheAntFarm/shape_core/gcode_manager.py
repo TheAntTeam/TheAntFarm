@@ -979,6 +979,9 @@ class GCodeAlignment:
 
     def apply_align(self):
         logger.info("G-code alignment start")
+        if self.gc is not None:
+            # the bed levelling was computed on the previous position: it must be applied again
+            self.gc.modified_vectors = []
 
         new_coords = None
         if self.gc is not None and self.am.is_sampled_point_loaded():
@@ -993,7 +996,6 @@ class GCodeAlignment:
             if self.gc is not None:
                 self.gc.aligned_vectors = []
                 self.gc.aligned_bb = None
-            return False
             return False
 
         avl = self.gc.get_gcode_original_vectors_copy()
