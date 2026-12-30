@@ -2,7 +2,7 @@
 
 The module can be imported in a headless process: the visualization layer
 (:mod:`shape_core.visual_manager`) depends on vispy and OpenGL and is imported
-lazily, on first access to ``VisualLayer`` or ``GLUTess``::
+lazily, on first access to ``VisualLayer``::
 
     from TheAntFarm.shape_core import GCoder, MachinePath
 
@@ -99,7 +99,7 @@ __all__ = [
 ]
 
 #: Names of the visualization layer, imported on demand (vispy/OpenGL).
-_LAZY_EXPORTS = ("GLUTess", "VisualLayer")
+_LAZY_EXPORTS = ("VisualLayer",)
 
 
 def __getattr__(name):
