@@ -666,7 +666,7 @@ class TestRecodeLineNumbers:
 
         assert [number for _, number in numbered] == [1, 4, 5, 7, 8]
         assert [line for line, _ in numbered] == parser.recode_gcode()
-        assert numbered[3][0].startswith("G1 X2.000 Y2.000")
+        assert numbered[3][0] == "G1 X2 Y2\n"
 
     def test_split_moves_keep_the_line_of_the_file(self, tmp_path):
         parser = self._parser(tmp_path, "G21\nG1 X1 Y1 Z-0.1 F100\nG1 X3 Y1\n")

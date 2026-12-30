@@ -3,7 +3,6 @@ import math
 import os
 import re
 import time
-from collections import OrderedDict as od
 from datetime import datetime
 from typing import Any, List, Optional, Tuple
 
@@ -577,42 +576,69 @@ class GCodeMacro:
 
 
 class GcodeLine:
-    def __init__(self):
-        self.command = []
-        self.params = od({})
-        self.comment = ""
-        self.tag = False
-        self.file_line = 0
+    """A line of a G-code file, divided into words.
+
+    A line that is not made of G-code words only (a ``$`` command, a macro tag, a typing error) is not
+    interpreted: ``raw`` is True and the line is sent as it is written in the file.
+    """
+
+    WORD = re.compile(r"([A-Z])([+-]?(?:\d+\.?\d*|\.\d+))")
+    LINE = re.compile(rf"(?:{WORD.pattern})+")
+    COMMENT = re.compile(r"\(([^)]*)\)?|[;%](.*)")
+
+    def __init__(self, text="", file_line=0):
+        self.file_line = file_line
+        self.comment = " ".join("".join(c).strip() for c in self.COMMENT.findall(text.strip()))
+        #: the line without the comments
+        self.data = self.COMMENT.sub(" ", text.strip()).strip()
+        #: True when the line contains the tag of a macro
+        self.tag = "@" in self.data
+        #: the (letter, number) couples: the numbers are the text of the file, so no digit is lost
+        self.words = []
+        #: True for a line in relative mode, set by GCodeParser.vectorize
+        self.relative = False
+
+        compact = re.sub(r"\s+", "", self.data).upper()
+        if not self.data.startswith("$") and not self.tag and self.LINE.fullmatch(compact):
+            # the line numbers have no effect on the machine
+            self.words = [word for word in self.WORD.findall(compact) if word[0] != "N"]
+            self.raw = False
+        else:
+            self.raw = bool(self.data)
+
+    @staticmethod
+    def get_code(number):
+        """The number of a G or M command as a tuple: (1,) for ``01``, (38, 2) for ``38.2``."""
+        integer, _, decimals = number.lstrip("+").partition(".")
+        decimals = decimals.rstrip("0")
+        return (int(integer or 0), int(decimals)) if decimals else (int(integer or 0),)
+
+    @property
+    def g_codes(self):
+        return [self.get_code(number) for letter, number in self.words if letter == "G"]
+
+    @property
+    def axes(self):
+        """The values of the X, Y and Z words, None for the missing ones."""
+        values = dict(self.words)
+        return [float(values[axis]) if axis in values else None for axis in "XYZ"]
+
+    @classmethod
+    def join_words(cls, words):
+        """Write the words, with the commands in the short form (``G1`` for ``G01``)."""
+        return " ".join(
+            letter + (".".join(map(str, cls.get_code(number))) if letter in "GM" else number)
+            for letter, number in words
+        )
 
     def get_string(self):
-        s = ""
-        if self.command:
-            sep = ""
-            for cmd in self.command:
-                s += sep
-                s += cmd[0]
-                s += ".".join([str(x) for x in cmd[1]])
-                sep = " "
-
-        if self.params:
-            for k in self.params.keys():
-                s += " " + k + str(self.params[k])
-        s = s.upper()
-        if self.comment:
-            s += " ;" + self.comment
-        s += "\n"
-        return s
+        """The line to send to the machine, without the comments, or an empty string for a comment."""
+        if self.raw:
+            return (self.data.upper() if self.tag else self.data) + "\n"
+        return self.join_words(self.words) + "\n" if self.words else ""
 
     def __repr__(self):
-        s = "GcodeLine (\n"
-        s += " command = " + str(self.command) + "\n"
-        t = []
-        for k in self.params:
-            t.append(str(k) + ": " + str(self.params[k]))
-        s += " params  = {" + ", ".join(t) + "}\n"
-        s += " comment = " + str(self.comment) + "\n"
-        s += ")\n"
-        return s
+        return f"GcodeLine({self.file_line}: {self.get_string().strip()!r}, comment={self.comment!r})"
 
 
 class GcodePoint:
@@ -635,7 +661,10 @@ class GcodePoint:
         self.sub_line = 0
         self.type = self.WORKING  # w working t travel
         self.pos = self.WORKING_POS  # wp working mp machine
-        self.params = od({})
+        # The axes whose position is known: the others are not written, the machine must not move them
+        self.axes = (True, True, True)
+        # True when the move starts exactly from the previous point of the model
+        self.linked = False
 
     def __repr__(self):
         """
@@ -647,12 +676,6 @@ class GcodePoint:
         s += " line  = " + str(self.line) + "\n"
         if self.sub_line > 0:
             s += " sub_line  = " + str(self.sub_line) + "\n"
-        if self.params.keys():
-            s += " params = "
-            pl = []
-            for k in self.params.keys():
-                pl.append(str(k) + ":" + str(self.params[k]))
-            s += ", ".join(pl) + "\n"
         s += ")\n"
         return s
 
@@ -669,7 +692,8 @@ class GcodePoint:
         cnp.sub_line = self.sub_line
         cnp.type = self.type
         cnp.pos = self.pos
-        cnp.params = self.params.copy()
+        cnp.axes = self.axes
+        cnp.linked = self.linked
         return cnp
 
     def get_string(self):
@@ -684,12 +708,9 @@ class GcodePoint:
             s += "G0"
         else:
             s += "G1"
-        s += " X" + f"{self.coords[0]:.{POSITION_DIGITS}f}"
-        s += " Y" + f"{self.coords[1]:.{POSITION_DIGITS}f}"
-        if len(self.coords) > 2:
-            s += " Z" + f"{self.coords[2]:.{POSITION_DIGITS}f}"
-        for k in self.params.keys():
-            s += " " + str(k).upper() + str(self.params[k])
+        for axis, value, known in zip("XYZ", self.coords, self.axes):
+            if known:
+                s += f" {axis}{value:.{POSITION_DIGITS}f}"
         s += "\n"
         return s
 
@@ -728,11 +749,98 @@ class GCode:
         return self.aligned_bb
 
 
+class _MachineState:
+    """Follows the position and the modes of the machine through the lines of a file."""
+
+    LINEAR_MOTIONS = ((0,), (1,))
+    ARC_MOTIONS = ((2,), (3,))
+    # First number of the commands that stay active for the next lines and use the axis words
+    MODAL_MOTIONS = frozenset((0, 1, 2, 3, 5, 38, 73, 76, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89))
+    # Commands that neither move the tool nor change the meaning of the axis words
+    STILL = frozenset(
+        ((4,), (17,), (18,), (19,), (20,), (21,), (40,), (49,), (61,), (64,), (90,), (91,), (91, 1), (94,))
+    )
+    WORK_COORDINATES = range(54, 60)
+
+    def __init__(self):
+        self.position = np.zeros(3)
+        self.known = np.zeros(3, dtype=bool)
+        self.motion = None
+        self.relative = False
+        # True when the last point of the model is the position of the tool
+        self.linked = False
+
+    def forget_position(self):
+        self.known[:] = False
+        self.linked = False
+
+    def execute(self, gcl):
+        """Execute a line. Return its point when it is a G0 or G1 move, otherwise None."""
+        others = self._set_modes(gcl.g_codes)
+        gcl.relative = self.relative
+        if gcl.raw or others:
+            self.forget_position()
+            return None
+
+        values = gcl.axes
+        if values == [None, None, None]:
+            return None
+        if self.motion in self.LINEAR_MOTIONS:
+            linked = self.linked and bool(self.known.all())
+            self.linked = self._move(values)
+            return self._make_point(linked) if self.linked else None
+        if self.motion in self.ARC_MOTIONS:
+            # The arcs are not part of the model, but the next move starts from their end
+            self._move(values)
+            self.linked = False
+        else:
+            self.forget_position()
+        return None
+
+    def _set_modes(self, codes):
+        """Update the modes, return True when a command moves the tool or the origin in its own way."""
+        others = False
+        for code in codes:
+            if code[0] in self.MODAL_MOTIONS:
+                self.motion = code
+            elif code[0] in self.WORK_COORDINATES:
+                self.forget_position()
+            elif code not in self.STILL:
+                others = True
+            if code in ((90,), (91,)):
+                self.relative = code == (91,)
+        return others
+
+    def _move(self, values):
+        """Move the axes, return False when a relative move starts from an unknown position."""
+        valid = True
+        for i, value in enumerate(values):
+            if value is None:
+                continue
+            if not self.relative:
+                self.position[i] = value
+                self.known[i] = True
+            elif self.known[i]:
+                self.position[i] += value
+            else:
+                valid = False
+        return valid
+
+    def _make_point(self, linked):
+        point = GcodePoint()
+        point.coords = self.position.copy()
+        point.type = point.TRAVEL if self.motion == (0,) else point.WORKING
+        point.axes = tuple(self.known.tolist())
+        point.linked = linked
+        return point
+
+
 class GCodeParser:
-    COORD_TAG = ["x", "y", "z"]
-    PARAM_TAG = ["f", "p"]
     CHANGE_TOOL_COMMAND = ("m", 6)
-    MACHINE_POS_COMMAND = ("g", 53)
+    # Commands that stop the program after the move of their line
+    STOP_COMMANDS = ((0,), (1,), (2,), (30,))
+    # Words that a rewritten move replaces
+    MOVE_CODES = ((0,), (1,), (90,), (91,))
 
     def __init__(self, cfg):
         self.gcode_path = ""
@@ -743,7 +851,7 @@ class GCodeParser:
         logger.info(f"Loading G-code file: {gcode_path}")
         if os.path.isfile(gcode_path):
             self.gcode_path = gcode_path
-            with open(self.gcode_path) as f:
+            with open(self.gcode_path, encoding="utf-8", errors="replace") as f:
                 lines = f.readlines()
                 if lines:
                     # GCode file loaded
@@ -751,106 +859,72 @@ class GCodeParser:
         else:
             logger.error(f"Invalid G-code file path: {gcode_path}")
 
-    def interp(self, single_line=None):
-        gcll = []
-        if self.gc is not None or single_line is not None:
-            if single_line is not None:
-                ls = [single_line]
-            else:
-                if self.gc.modified_lines:
-                    ls = self.gc.modified_lines
-                else:
-                    ls = self.gc.original_lines
-            for file_line, li in enumerate(ls, start=1):
-                d = li.strip()
-                d = d.replace("(", ";")
-                d = d.replace("%", ";")
-                d = d.replace(")", "")
-                d += ";"
-                tmp = d.split(";")
-                data, comment = tmp[0:2]
-                if data or comment:
-                    gcl = GcodeLine()
-                    gcl.file_line = file_line
-                    # store the comment if needed
-                    gcl.comment = comment.strip()
-                    # decode the commands
-                    if data:
-                        data = data.lower()
-                        if "$#" in data:
-                            gcl.command = [("$#", tuple())]
-                        else:
-                            splitted = re.findall(r"[a-z][-]*[\d.]+", data)
-
-                            # detect tags (remember, tags cannot be used in motion commands)
-                            tags = re.findall(r"[a-z][@]*[a-z_]+[@]*", data)
-                            cmd = splitted.pop(0)
-                            ct = cmd[0]
-                            cd = [int(x) for x in cmd[1::].split(".")]
-                            gcl.command = [(ct, tuple(cd))]
-
-                            if splitted:
-                                if splitted[0].upper().startswith("G"):
-                                    # second command
-                                    # TODO: issue with munich gerber gcode. check
-                                    logger.debug(f"Second command in the same line: {splitted}")
-                                    cmd = splitted.pop(0)
-                                    ct = cmd[0]
-                                    cd = [int(x) for x in cmd[1::].split(".")]
-                                    gcl.command += [(ct, tuple(cd))]
-
-                            par = splitted
-                            params = od({})
-                            for p in par:
-                                params[p[0]] = float(p[1::])
-                            for t in tags:
-                                params[t[0]] = t[1::]
-                                gcl.tag = True
-                            gcl.params = params
-                    gcll.append(gcl)
-            if single_line is None:
-                self.gc.gcll = gcll
+    def interp(self):
+        """Divide the lines of the file into words; the blank lines are skipped."""
+        if self.gc is None:
+            return []
+        lines = self.gc.modified_lines or self.gc.original_lines
+        gcll = [GcodeLine(text, number) for number, text in enumerate(lines, start=1) if text.strip()]
+        for gcl in gcll:
+            if gcl.raw and not gcl.tag and not gcl.data.startswith("$"):
+                logger.warning(f"Line {gcl.file_line} is not valid G-code, it is sent as it is: {gcl.data!r}")
+        self.gc.gcll = gcll
         return gcll
 
     def recode_gcode(self) -> List[str]:
         return [line for line, _ in self.recode_gcode_numbered()]
 
     def recode_gcode_numbered(self) -> List[Tuple[str, int]]:
-        """Recode the G-code, each line with the number of the file line it comes from."""
-        gcls = []
-        if self.gc.modified_vectors:
-            # - Modified Loaded
-            gcv = self.gc.modified_vectors
-        else:
-            if self.gc.aligned_vectors:
-                # - Aligned Loaded
-                gcv = self.gc.aligned_vectors
+        """The lines to send to the machine, each with the number of the file line it comes from.
+
+        Without an alignment or a bed levelling the lines are the ones of the file, without the comments.
+        Otherwise the G0 and G1 moves are written again, in absolute coordinates, and the other lines are kept.
+        """
+        moves = {}
+        if self.gc.modified_vectors or self.gc.aligned_vectors:
+            # the first vector is the conventional origin, it does not come from a line
+            for point in self.get_gcode_vectors()[1:]:
+                moves.setdefault(point.line, []).append(point)
+
+        lines = []
+        # the distance mode the machine is in, after the lines written so far
+        relative = False
+        for i, gcl in enumerate(self.gc.gcll):
+            if i in moves:
+                new_lines = self._rewrite_move(gcl, moves[i], set_absolute=relative)
+                relative = False
             else:
-                # - Original Loaded
-                gcv = self.gc.original_vectors
-        gcl = self.gc.gcll
-        if gcv or gcl:
-            gcv_len = len(gcv)
-            # start from one because the first initial point
-            # is always in origin of the working coords system
-            vi = 1
-            for li in range(len(gcl)):
-                if vi < len(gcv):
-                    nl = gcv[vi].line
-                else:
-                    nl = -1
-                if nl == li:
-                    cl_flag = True
-                    gcls.append((gcv[vi].get_string(), gcl[li].file_line))
-                    while cl_flag and vi < gcv_len - 1:
-                        vi += 1
-                        cl_flag = gcv[vi].line == li
-                        if cl_flag:
-                            gcls.append((gcv[vi].get_string(), gcl[li].file_line))
-                else:
-                    if gcl[li].command:
-                        gcls.append((gcl[li].get_string(), gcl[li].file_line))
-        return gcls
+                line = gcl.get_string()
+                if not line:
+                    continue
+                new_lines = [line]
+                if gcl.relative and not relative and (91,) not in gcl.g_codes:
+                    new_lines.insert(0, "G91\n")
+                relative = gcl.relative
+            lines += [(line, gcl.file_line) for line in new_lines]
+        return lines
+
+    def _rewrite_move(self, gcl, points, set_absolute):
+        """Write the points of a move, keeping the other words of its line (F, S, M3, G17, ...)."""
+        before, after, end = [], [], []
+        for letter, number in gcl.words:
+            code = gcl.get_code(number) if letter in "GM" else None
+            if letter in "XYZ" or (letter == "G" and code in self.MOVE_CODES):
+                set_absolute = set_absolute or code == (90,)
+            elif letter == "G":
+                before.append((letter, number))
+            elif letter == "M" and code in self.STOP_COMMANDS:
+                end.append((letter, number))
+            else:
+                after.append((letter, number))
+        if set_absolute:
+            before.insert(0, ("G", "90"))
+
+        lines = [[point.get_string().strip()] for point in points]
+        # the modes are valid for all the parts of a divided move, a stop only follows the last one
+        lines[0] = [gcl.join_words(before), *lines[0], gcl.join_words(after)]
+        lines[-1].append(gcl.join_words(end))
+        return [" ".join(part for part in line if part) + "\n" for line in lines]
 
     def get_change_tool_gcode(self):
         ctc = self.CHANGE_TOOL_COMMAND
@@ -858,55 +932,27 @@ class GCodeParser:
         return ["T0\n", ctc_str]
 
     def vectorize(self):
-        if self.gc.gcll:
-            p0 = GcodePoint()
-            last_coord = p0.coords.copy()
-            vl = [p0]
-            bb_max = [-1e6, -1e6, -1e6]
-            bb_min = [1e6, 1e6, 1e6]
-            for i, gcl in enumerate(self.gc.gcll):
-                if gcl.command:
-                    first_cmd = gcl.command[0]
-                    last_cmd = gcl.command[-1]
+        """Build the points of the G0 and G1 moves, in absolute working coordinates."""
+        if not self.gc.gcll:
+            return
+        state = _MachineState()
+        vl = [GcodePoint()]
+        bb_max = [-1e6, -1e6, -1e6]
+        bb_min = [1e6, 1e6, 1e6]
+        for i, gcl in enumerate(self.gc.gcll):
+            point = state.execute(gcl)
+            if point is None:
+                continue
+            point.line = i
+            vl.append(point)
+            for axis, value in enumerate(gcl.axes):
+                if value is not None:
+                    bb_max[axis] = max(bb_max[axis], point.coords[axis])
+                    bb_min[axis] = min(bb_min[axis], point.coords[axis])
 
-                    # check for position command
-                    machine_pos = False
-                    if first_cmd != last_cmd:
-                        if first_cmd[0] == self.MACHINE_POS_COMMAND[0] and self.MACHINE_POS_COMMAND[1] in first_cmd[1]:
-                            machine_pos = True
-
-                    cn = last_cmd[0]
-                    if len(last_cmd[1]) > 0:
-                        ci = last_cmd[1][0]
-                    else:
-                        ci = -1
-                    if cn == "g" and ci < 2 and not machine_pos and not gcl.tag:
-                        # it is a valid position command in working position system
-                        # let's vectorize it
-                        a = set(gcl.params.keys())
-                        b = set(self.COORD_TAG)
-                        c = b.intersection(a)
-                        d = set(self.PARAM_TAG)
-                        f = a.intersection(d)
-                        if c:
-                            for e in c:
-                                last_coord[self.COORD_TAG.index(e)] = gcl.params[e]
-                                bb_max[self.COORD_TAG.index(e)] = max(bb_max[self.COORD_TAG.index(e)], gcl.params[e])
-                                bb_min[self.COORD_TAG.index(e)] = min(bb_min[self.COORD_TAG.index(e)], gcl.params[e])
-                            p = last_coord.copy()
-                            px = GcodePoint()
-                            px.coords = p
-                            px.type = px.TRAVEL if ci == 0 else px.WORKING
-                            px.pos = px.MACHINE_POS if machine_pos else px.WORKING_POS
-                            px.line = i
-                            if f:
-                                for g in f:
-                                    px.params[g] = gcl.params[g]
-                            vl.append(px)
-
-            if len(vl) > 1:
-                self.gc.original_vectors = vl
-                self.gc.bb = tuple(bb_min + bb_max)
+        if len(vl) > 1:
+            self.gc.original_vectors = vl
+            self.gc.bb = tuple(bb_min + bb_max)
 
     def get_gcode(self):
         return self.gc
