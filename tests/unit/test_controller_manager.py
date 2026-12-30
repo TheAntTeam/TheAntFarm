@@ -539,6 +539,79 @@ class TestLineTooLong:
         assert worker.send_soft_reset is True
 
 
+class TestAlignmentNotApplied:
+    """A job must not run on coordinates that are not aligned while the alignment is on."""
+
+    VALID = [[(0, 0), (10, 0)], [(90, 0), (100, 0)], [(0, 70), (10, 70)]]
+    ALMOST_COLLINEAR = [[(0, 0), (10, 0)], [(90, 0), (100, 0)], [(45, 1), (55, 1)]]
+
+    @pytest.fixture
+    def rig(self, worker):
+        return StreamRig(worker)
+
+    @staticmethod
+    def _load(worker, tmp_path, text="G0 X1 Y1 Z1\nG1 X2 F100\n"):
+        path = tmp_path / "job.gcode"
+        path.write_text(text)
+        worker.vectorize_new_gcode_file(str(path))
+        worker.select_active_gcode(str(path))
+        return str(path)
+
+    def test_job_is_refused_before_anything_is_sent(self, worker, rig, tmp_path):
+        path = self._load(worker, tmp_path)
+        worker.set_align_active(True, self.ALMOST_COLLINEAR)
+
+        worker.send_gcode_file(path)
+        # the answer of the user interface to stop_send_s
+        worker.stop_gcode_file()
+
+        assert rig.sent() == []
+        assert rig.realtime == []
+        assert rig.stops == [1]
+        assert worker.sending_file is False
+        assert worker.send_soft_reset is True
+        assert len([message for message in rig.console if "alignment is on but cannot be applied" in message]) == 1
+
+    def test_points_that_become_invalid_do_not_leave_the_old_alignment(self, worker, rig, tmp_path):
+        path = self._load(worker, tmp_path)
+        worker.set_align_active(True, self.VALID)
+        worker.set_align_active(True, self.ALMOST_COLLINEAR)
+
+        worker.send_gcode_file(path)
+
+        assert rig.sent() == []
+        assert rig.stops == [1]
+
+    def test_valid_alignment_is_sent(self, worker, rig, tmp_path):
+        path = self._load(worker, tmp_path)
+        worker.set_align_active(True, self.VALID)
+
+        worker.send_gcode_file(path)
+
+        assert rig.stops == []
+        assert worker.file_content == ["G0 X11.000 Y1.000 Z1.000\n", "G1 X12.000 Y1.000 Z1.000 F100\n"]
+        assert rig.sent()[0] == worker.file_content[0]
+
+    @pytest.mark.parametrize(("active", "points"), [(False, ALMOST_COLLINEAR), (False, []), (True, [])])
+    def test_job_without_alignment_is_sent(self, worker, rig, tmp_path, active, points):
+        path = self._load(worker, tmp_path)
+        worker.set_align_active(active, points)
+
+        worker.send_gcode_file(path)
+
+        assert rig.stops == []
+        assert rig.sent()[0] == "G0 X1 Y1 Z1\n"
+
+    def test_file_without_moves_is_sent(self, worker, rig, tmp_path):
+        path = self._load(worker, tmp_path, "G21\nM5\n")
+        worker.set_align_active(True, self.VALID)
+
+        worker.send_gcode_file(path)
+
+        assert rig.stops == []
+        assert rig.sent()[0] == "G21\n"
+
+
 class TestToolChangeSettings:
     """The tool change procedure settings reach the macro configuration."""
 

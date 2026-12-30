@@ -364,6 +364,11 @@ class ControlController(QObject):
         align.update_align_info(self.align_data.copy())
         align.apply_align()
 
+    def is_alignment_missing(self, gcode_path):
+        """True when the G-code has moves to align but the alignment could not be applied to them."""
+        gc = self.get_gcode_gcp(gcode_path).gc
+        return bool(gc.original_vectors) and not gc.aligned_vectors
+
     def remove_alignment(self, gcode_path):
         gcp = self.get_gcode_gcp(gcode_path)
         if gcp.gc.aligned_vectors:

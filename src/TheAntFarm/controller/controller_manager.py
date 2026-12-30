@@ -716,6 +716,8 @@ class ControllerWorker(ControllerSignals):
 
     @Slot(str)
     def send_gcode_file(self, gcode_path):
+        if self._refuse_missing_alignment(gcode_path):
+            return
         numbered_lines = self.control_controller.get_gcode_numbered_lines(gcode_path)
         logger.info("Sending file: " + str(gcode_path))
         self.send_gcode_lines([line for line, _ in numbered_lines], [number for _, number in numbered_lines])
@@ -779,12 +781,28 @@ class ControllerWorker(ControllerSignals):
                     f"Line {number} is too long for the machine buffer "
                     f"({len(line)} of {self.REMOTE_RX_BUFFER_MAX_SIZE} characters). Job not started."
                 )
-                logger.error(message)
-                self.update_console_text_s.emit(message)
-                self.send_soft_reset = False
-                self.stop_send_s.emit()
+                self._refuse_job(message)
                 return True
         return False
+
+    def _refuse_missing_alignment(self, gcode_path: str) -> bool:
+        """Refuse a job that would run on coordinates that are not aligned while the alignment is on."""
+        if not self.align_apply_active or not self.control_controller.get_align_data():
+            return False
+        if not self.control_controller.is_alignment_missing(gcode_path):
+            return False
+        self._refuse_job(
+            "The alignment is on but cannot be applied: its points are almost on a line, or two of them are the "
+            "same. Measure the points again or turn the alignment off. Job not started."
+        )
+        return True
+
+    def _refuse_job(self, message: str) -> None:
+        """Tell the user why a job does not start; nothing was sent, so the machine is not reset."""
+        logger.error(message)
+        self.update_console_text_s.emit(message)
+        self.send_soft_reset = False
+        self.stop_send_s.emit()
 
     @Slot()
     def stop_job_for_close(self) -> None:
