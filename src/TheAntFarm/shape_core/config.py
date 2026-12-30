@@ -61,7 +61,7 @@ def default_config(kind: str, machining_type: str) -> Dict[str, Any]:
     ----------
     kind : str
         ``"path"`` for :class:`~shape_core.path_manager.MachinePath`,
-        ``"gcode"`` for :class:`~shape_core.gcode_manager.GCoder`.
+        ``"gcode"`` for :class:`~shape_core.gcode_writer.GCoder`.
     machining_type : str
         ``gerber``, ``profile``, ``pocketing``, ``drill`` or ``commander``.
 

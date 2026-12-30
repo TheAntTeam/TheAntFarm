@@ -426,7 +426,7 @@ Required packages: `shapely`, `pyclipper`, `numpy`, `scipy`, `gerbyx`,
 | File | Content |
 |---|---|
 | `shape_core/macros_manager.py` | catalog, context, validation, registry, expansion |
-| `shape_core/gcode_manager.py` | `GCodeMacro`: line iterator over the expanded template |
+| `shape_core/gcode_writer.py` | `GCodeMacro`: line iterator over the expanded template |
 | `macros/*.gcode` | the three procedures |
 | `controller/controller_manager.py` | macro start, deferral, abort, streaming |
 | `controller/controller_control.py` | `$#` and status report parsing |

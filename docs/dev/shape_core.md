@@ -45,7 +45,11 @@ application does not have to be changed in the same commit (see §5.1).
 | `pyclipper2shapely.py` | vendored MIT helper (clipper poly tree → shapely), used by the merge |
 | `path_manager.py` | `MachinePath` (the four procedures), `Gapper` (tabs), `remap_invalid_ids` |
 | `drill_path_optimizer.py`, `gerber_path_optimizer.py` | travel optimization |
-| `gcode_manager.py` | `GCoder`, `GCode`, `GCodeParser`, `GcodeLine`, `GcodePoint`, `GCodeAlignment`, `GCodeLeveler`, `GCodeMacro` |
+| `gcode_writer.py` | `GCoder` (G-code of a job), `GCodeMacro` (lines of a macro) |
+| `gcode_parser.py` | `GCodeParser`, `GCode`, `GcodeLine`, `GcodePoint`: reading of a file and lines to send |
+| `gcode_alignment.py` | `GCodeAlignment` |
+| `gcode_leveler.py` | `GCodeLeveler`: auto bed levelling |
+| `gcode_manager.py` | the names of the four modules above, for the existing imports |
 | `macros_manager.py` | tag catalog, template validation, expansion (see `docs/dev/macros.md`) |
 | `commands_manager.py` | manual GRBL commands (jog, goto, probe, …) |
 | `align_manager.py` | thin plate spline alignment |
@@ -261,10 +265,6 @@ Qt, and the order of the test modules no longer changes the result.
 
 ## 6. Ideas that were considered and not implemented
 
-* Splitting `gcode_manager.py` (1099 lines, four responsibilities: writer,
-  reader, alignment, levelling) into submodules. It is the natural next step
-  for readability, but it touches the imports of the controllers, so it
-  belongs to §5.1.
 * A `typing.Protocol` for the "parent" of the macros (`format_float`,
   `DIGITS`): the managers accept any object today, and a protocol would make
   the contract explicit without changing the controllers.

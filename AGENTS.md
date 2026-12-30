@@ -35,5 +35,5 @@ Windows and macOS with Python 3.10 and 3.12.
 ## G-code
 
 The generated G-code is run by GRBL or FluidNC on a real machine: a wrong value can move the spindle into the
-board or the clamps. When changing `shape_core/gcode_manager.py` or the macros, test the output lines, not only
+board or the clamps. When changing the `shape_core/gcode_*.py` modules or the macros, test the output lines, not only
 that generation succeeds.

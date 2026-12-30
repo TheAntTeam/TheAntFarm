@@ -81,6 +81,16 @@ class TestPublicApi:
             assert hasattr(shape_core, name), name
             assert name in shape_core.__all__
 
+    def test_gcode_classes_are_the_same_from_every_import(self):
+        import importlib
+
+        shape_core = importlib.import_module("TheAntFarm.shape_core")
+        gcode_manager = importlib.import_module("TheAntFarm.shape_core.gcode_manager")
+
+        for name in gcode_manager.__all__:
+            assert name in shape_core.__all__
+            assert getattr(gcode_manager, name) is getattr(shape_core, name)
+
     def test_configuration_helpers_are_exported(self):
         import importlib
 

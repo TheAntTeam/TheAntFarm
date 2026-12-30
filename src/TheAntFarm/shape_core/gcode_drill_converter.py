@@ -4,7 +4,7 @@ import os
 
 import numpy as np
 
-from .gcode_manager import GCodeParser
+from .gcode_parser import GCodeParser
 from .geometry_manager import Geom, merge_polygons
 
 logger = logging.getLogger(__name__)
