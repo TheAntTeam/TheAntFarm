@@ -413,7 +413,7 @@ PYTHONPATH=src python -m pytest tests/unit -q
 
 Required packages: `shapely`, `pyclipper`, `numpy`, `scipy`, `gerbyx`,
 `PySide6`, `qimage2ndarray`, `opencv-python-headless` (or `opencv-python`),
-`PyOpenGL`, `vispy`, `pytest`, `pytest-qt`. `matplotlib` is not needed
+`vispy`, `pytest`, `pytest-qt`. `matplotlib` is not needed
 (`plot_stuff.py` is not imported).
 
 `tests/conftest.py` adds `src` and `src/TheAntFarm` to `sys.path`; do not use

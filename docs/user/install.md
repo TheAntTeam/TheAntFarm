@@ -9,12 +9,6 @@ The [releases page](https://github.com/TheAntTeam/TheAntFarm/releases) has an ar
 it in a folder where you can write: the application keeps its settings (`configurations/`), the generated
 G-code (`gcode_temp_dir/`) and the tool change procedures (`macros/`) next to the executable.
 
-On Linux the executable needs the OpenGL libraries of the 3D view:
-
-```bash
-sudo apt install libglu1-mesa freeglut3
-```
-
 ### Linux: launcher icon
 
 The Linux archive contains the executable, the `the_ant_farm.desktop` entry and the icons of the theme. An
@@ -86,7 +80,7 @@ sudo apt-get install -y \
   libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
   libxcb-xinerama0 libxcb-xfixes0 libxcb-cursor0 \
   libxkbcommon-x11-0 libgl1-mesa-dev libegl1-mesa-dev \
-  libxcb1 libx11-xcb-dev libglu1-mesa-dev libxrender-dev \
+  libxcb1 libx11-xcb-dev libxrender-dev \
   libxi-dev libxkbcommon-dev libxkbcommon-x11-dev
 ```
 
