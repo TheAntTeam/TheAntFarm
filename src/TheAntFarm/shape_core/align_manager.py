@@ -10,6 +10,23 @@ logger = logging.getLogger(__name__)
 # fewer points the linear system is underdetermined or singular.
 MIN_POINTS = 3
 
+# Smallest ratio between the width and the length of the area covered by the points: with points almost on a
+# line, the measuring errors are multiplied by about the inverse of this ratio far from the line.
+MIN_SPREAD_RATIO = 0.02
+
+# Smallest distance between two points, as a fraction of the largest one: two measures of the same hole would
+# bend the whole board to follow their difference.
+MIN_DISTANCE_RATIO = 0.001
+
+
+def are_points_well_spread(points):
+    """True when the points ([K x 2]) are distinct and cover an area, instead of being almost on a line."""
+    distances = pdist(points)
+    if distances.min() <= MIN_DISTANCE_RATIO * distances.max():
+        return False
+    length, width = nl.svd(points - points.mean(axis=0), compute_uv=False)
+    return bool(width > MIN_SPREAD_RATIO * length)
+
 
 class TpsCoefficients:
     def __init__(self, sampled_points):
@@ -51,6 +68,9 @@ class TpsCoefficients:
 
         cps = self.get_control_points_stack()
         sps = self.get_sampled_points_stack()
+        if not are_points_well_spread(cps) or not are_points_well_spread(sps):
+            logger.warning("Sampled points are almost collinear or duplicated: alignment not available")
+            return cx, cy
 
         # construct T Matrix
         tm = self.compute_t_matrix(cps)

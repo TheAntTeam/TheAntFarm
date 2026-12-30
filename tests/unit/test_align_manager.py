@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from TheAntFarm.shape_core.align_manager import AlignManager, TpsCoefficients
@@ -141,3 +142,44 @@ class TestTpsCoefficients:
         result = align_mgr.compute_points_transform(points)
         assert result is not None
         assert len(result) == 1
+
+
+class TestSpreadOfThePoints:
+    """Points almost on a line, or measured twice, solve the system but give a wrong alignment."""
+
+    @staticmethod
+    def _load(control, sampled=None):
+        align_mgr = AlignManager()
+        align_mgr.load_sampled_points(list(zip(control, control if sampled is None else sampled)))
+        return align_mgr
+
+    @pytest.mark.parametrize(
+        "points",
+        [
+            [(0.1, 0.3), (0.2, 0.6), (0.3, 0.9), (0.7, 2.1)],
+            [(5, 40), (95, 40), (50, 41)],
+            [(5, 5), (50, 50.5), (95, 95)],
+            [(0, 0), (100, 0), (0, 80), (0, 80)],
+            [(0, 0), (100, 0), (0, 80), (0.02, 80)],
+            [(3, 3), (3, 3), (3, 3)],
+        ],
+    )
+    def test_unreliable_points_are_refused(self, points):
+        square = [(0, 0), (100, 0), (0, 80), (100, 80)][: len(points)]
+
+        assert self._load(points).compute_points_transform([(1, 1)]) is None
+        assert self._load(square, points).compute_points_transform([(1, 1)]) is None
+
+    @pytest.mark.parametrize(
+        "points",
+        [[(5, 5), (95, 5), (5, 75)], [(5, 40), (95, 40), (50, 45)], [(0, 0), (100, 0), (0, 8), (100, 8)]],
+    )
+    def test_narrow_boards_are_accepted(self, points):
+        control = np.array(points, dtype=float)
+        angle = np.radians(3)
+        rotation = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+
+        align_mgr = self._load(points, (control @ rotation + (10, 20)).tolist())
+
+        result = align_mgr.compute_points_transform([(30.0, 6.0)])
+        assert result[0] == pytest.approx(np.array([30.0, 6.0]) @ rotation + (10, 20))
