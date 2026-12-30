@@ -1,9 +1,10 @@
 """Tests of the G-code parser: the lines sent to the machine must do what the lines of the file say."""
 
+import numpy as np
 import pytest
 from shapely.geometry import LineString
 
-from TheAntFarm.shape_core.gcode_manager import GCode, GCodeAlignment, GCodeParser, GCoder
+from TheAntFarm.shape_core.gcode_manager import GCode, GCodeAlignment, GCodeLeveler, GCodeParser, GCoder
 from TheAntFarm.shape_core.path_types import ToolPath
 
 
@@ -190,3 +191,18 @@ class TestLinesWithAlignment:
         parser = shift(parse("G0 X5 Y5 Z0\nG91\n\nG1 X5\nM5\n"))
 
         assert [number for _, number in parser.recode_gcode_numbered()] == [1, 2, 4, 5, 5]
+
+
+def test_words_of_a_divided_move():
+    """The spindle starts before the move and the program stops after it, whatever the number of parts."""
+    parser = parse("G0 X5 Y0 Z0\nG1 X25 F100 S500 M3 M0\n")
+    x, y = np.meshgrid(np.linspace(0, 50, 6), np.linspace(0, 50, 6))
+    leveler = GCodeLeveler(parser.gc, (x, y, 0 * x))
+    leveler.interp_grid_data()
+    assert leveler.apply_abl() is True
+
+    assert parser.recode_gcode()[1:] == [
+        "G1 X10.000 Y0.000 Z0.000 F100 S500 M3\n",
+        "G1 X20.000 Y0.000 Z0.000\n",
+        "G1 X25.000 Y0.000 Z0.000 M0\n",
+    ]
