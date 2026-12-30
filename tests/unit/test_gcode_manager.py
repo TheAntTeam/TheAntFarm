@@ -520,6 +520,28 @@ class TestMachiningConfigGuards:
         assert gcode.count("G01 Z-") == 3
         assert "G01 Z-1.5000" in gcode
 
+    @pytest.mark.parametrize("machining_type", ["profile", "pocketing"])
+    @pytest.mark.parametrize(
+        ("cut", "depth_per_pass", "expected"),
+        [
+            (-1.8, 0.6, ["-0.6000", "-1.2000", "-1.8000"]),
+            (-1.6, 0.6, ["-0.6000", "-1.2000", "-1.6000"]),
+            (-1.1, 0.6, ["-0.6000", "-1.1000"]),
+            (-0.3, 0.1, ["-0.1000", "-0.2000", "-0.3000"]),
+            (-1.05, 0.15, ["-0.1500", "-0.3000", "-0.4500", "-0.6000", "-0.7500", "-0.9000", "-1.0500"]),
+            (-0.07, 0.06, ["-0.0600", "-0.0700"]),
+            (-0.6, 0.6, ["-0.6000"]),
+            (-0.5, 0.6, ["-0.5000"]),
+        ],
+    )
+    def test_no_pass_is_deeper_than_the_depth_per_pass(self, machining_type, cut, depth_per_pass, expected):
+        gcoder = GCoder(tag="test", machining_type=machining_type)
+        gcoder.load_cfg({"multi_depth": True, "depth_per_pass": depth_per_pass, "cut": cut})
+        gcoder.load_path([ToolPath(1.0, machining_type, [LineString([(0, 0), (10, 0)])])])
+
+        assert gcoder.compute() is True
+        assert re.findall(r"^G01 Z(\S+)", "".join(gcoder.gcode), re.MULTILINE) == expected
+
 
 class TestGCodeAlignmentGuards:
     """Alignment must fail cleanly when the sampled points are unusable."""

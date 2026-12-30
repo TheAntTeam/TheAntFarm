@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import re
 import time
@@ -243,11 +244,7 @@ class GCoder:
         for tool_path in self.path:
             paths = tool_path.paths
             if multi_pass:
-                sign = cut / abs(cut)
-                dpp = self.cfg["depth_per_pass"]
-                n = int(abs(cut) // dpp)
-                pass_list = [sign * dpp * x for x in range(1, n)] + [cut]
-                pass_list.sort(reverse=True)
+                pass_list = self._depth_passes(cut, self.cfg["depth_per_pass"])
                 self.compute_pocketing_paths(paths, pass_list, mirror=mirror)
             else:
                 self.compute_gerber_paths(paths, mirror=mirror)
@@ -255,6 +252,18 @@ class GCoder:
         self.spindle_on(False)
         self.go_to((0.0, 0.0))
         return True
+
+    @staticmethod
+    def _depth_passes(cut: float, depth_per_pass: float) -> List[float]:
+        """The depth of every pass down to ``cut``: no pass removes more than ``depth_per_pass``.
+
+        The last pass removes what is left, so it can be thinner than the others.
+        """
+        # The tolerance absorbs the floating point error of the division: 1.05 / 0.15 is slightly more than 7
+        # and must not add another pass.
+        n = max(1, math.ceil(abs(cut) / depth_per_pass - 1e-6))
+        step = math.copysign(depth_per_pass, cut)
+        return [step * i for i in range(1, n)] + [cut]
 
     def mirror_coords(self, cs):
         csa = np.array(cs)
