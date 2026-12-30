@@ -51,6 +51,18 @@ def remap_invalid_ids(kept_indices: List[int], invalid_ids: Iterable[int]) -> Li
     return [new_index for new_index, old_index in enumerate(kept_indices) if old_index in invalid]
 
 
+def get_contours(geometries: Iterable[Any]) -> List[Any]:
+    """The rings of the geometries: for every polygon the outline, then its holes.
+
+    An offset can split a polygon, so every geometry can be a Polygon or a MultiPolygon.
+    """
+    contours = []
+    for geometry in geometries:
+        for part in get_poly_parts(geometry):
+            contours += [part.exterior, *part.interiors]
+    return contours
+
+
 class Gapper:
     """
     Manages the creation of gaps (tabs) in the toolpath to hold the PCB in place during machining.
@@ -468,14 +480,7 @@ class MachinePath:
         t1 = time.time()
         logger.info(f"Path Generation Done in {t1 - t0:.4f} sec")
 
-        path = []
-        for g in og_list:
-            ex_path = g.exterior
-            if ex_path.geom_type in ["LinearRing", "LineString"]:
-                path.append(ex_path)
-            for i in g.interiors:
-                if i.geom_type in ["LinearRing", "LineString"]:
-                    path.append(i)
+        path = get_contours(og_list)
 
         t_d = self.cfg["tool_diameter"]
         self.path = [ToolPath(t_d, self.TYPE_POCKETING, path)]
@@ -633,14 +638,7 @@ class MachinePath:
         logger.info(f"Path Generation Done in {t1 - t0:.4f} sec")
 
         # Extracting linestring from the polygon path
-        path = []
-        for g in og_list:
-            ex_path = g.exterior
-            if ex_path.geom_type in ["LinearRing", "LineString"]:
-                path.append(ex_path)
-            for i in g.interiors:
-                if i.geom_type in ["LinearRing", "LineString"]:
-                    path.append(i)
+        path = get_contours(og_list)
 
         if not path:
             return
