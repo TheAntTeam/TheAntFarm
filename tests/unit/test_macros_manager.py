@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from TheAntFarm.grbl_simulator import GrblSimulator
 from TheAntFarm.shape_core.gcode_manager import GCodeMacro, GCoder
 from TheAntFarm.shape_core.macros_manager import (
     DEFAULT_CFG,
@@ -344,8 +345,7 @@ GOLDEN_WCS = [
     "G4 P1.0000",
     "F80.0000",
     "G53 G00 Z-1.0000",
-    "G54",
-    "G00 X-1.0000 Y-1.0000 F300.0000",
+    "G54 G00 X-1.0000 Y-1.0000 F300.0000",
     "G54",
     "(NO HOLD)",
     "G38.2 Z-11.0000 F80.0000",
@@ -357,9 +357,7 @@ GOLDEN_WCS = [
     "G53 G00 Y-120.8800",
     "M0 (Change the tool, then press Cycle Start)",
     "G53 G01 Z-1.0000 F80.0000",
-    "G54",
-    "G01 F300.0000",
-    "G00 X-1.0000 Y-1.0000",
+    "G54 G00 X-1.0000 Y-1.0000 F300.0000",
     "G54",
     "(NO HOLD)",
     "G38.2 Z-11.0000 F80.0000",
@@ -376,7 +374,7 @@ GOLDEN_WCS = [
 ]
 
 GOLDEN_TLO = list(GOLDEN_WCS)
-GOLDEN_TLO[30] = "G43.1 Z8.2500"
+GOLDEN_TLO[27] = "G43.1 Z8.2500"
 
 GOLDEN_SETTER = [
     "(The Ant Tool Change - fixed tool setter)",
@@ -387,8 +385,7 @@ GOLDEN_SETTER = [
     "M5",
     "G4 P1.0000",
     "G53 G00 Z-1.0000",
-    "G53",
-    "G00 X-200.0000 Y-150.0000 F300.0000",
+    "G53 G00 X-200.0000 Y-150.0000 F300.0000",
     "G38.2 Z-11.0000 F80.0000",
     "G91 G00 Z1.5000",
     "G90",
@@ -397,8 +394,7 @@ GOLDEN_SETTER = [
     "G53 G00 X-41.2000",
     "G53 G00 Y-120.8800",
     "M0 (Change the tool, then press Cycle Start)",
-    "G53",
-    "G00 X-200.0000 Y-150.0000 F300.0000",
+    "G53 G00 X-200.0000 Y-150.0000 F300.0000",
     "G38.2 Z-11.0000 F80.0000",
     "G91 G00 Z1.5000",
     "G90",
@@ -429,6 +425,80 @@ class TestGoldenTemplates:
         assert expanded == expected
 
 
+class TestToolChangeMoves:
+    """Run the shipped procedures in the GRBL simulator and check where the machine goes."""
+
+    WORK_ZERO = (-100.0, -80.0, -20.0)
+    START = (-90.0, -70.0, -1.0)
+    MEASURE_POS = (-30.0, -20.0)
+    CHANGE_POS = (-5.0, -6.0, -2.0)
+    CONTACT_Z = -26.0
+
+    @pytest.fixture
+    def machine(self):
+        simulator = GrblSimulator(probe_contact_z=self.CONTACT_Z)
+        x, y, z = self.WORK_ZERO
+        self.send(simulator, f"G10 L2 P1 X{x} Y{y} Z{z}")
+        self.send(simulator, "G90 G21 G54")
+        self.send(simulator, "G53 G0 X{} Y{} Z{}".format(*self.START))
+        assert simulator.mpos == pytest.approx(self.START)
+        return simulator
+
+    @staticmethod
+    def send(simulator, line):
+        simulator.read_output()
+        simulator.receive(f"{line}\n".encode())
+        simulator.advance(600.0)
+        answer = simulator.read_output().decode()
+        assert "error" not in answer and "ALARM" not in answer, f"{line}: {answer}"
+
+    def run_tool_change(self, macros, machine):
+        """Stream the procedure; return the points where the tools are measured and changed."""
+        dro = {"WPO": list(machine.wpos), "MPO": list(machine.mpos)}
+        probe_data, measured, changed = [], [], []
+        for template_line in macros.get_macro_string("M6").splitlines():
+            line = macros.compute_tag(template_line, {"TLO": 0.0}, probe_data, dro)
+            self.send(machine, line)
+            if line.startswith("G38.2"):
+                probe_data.insert(0, list(machine.mpos))
+                measured.append(tuple(machine.mpos))
+            elif line.startswith("M0"):
+                changed.append(tuple(machine.mpos))
+                machine.cycle_start()
+                machine.advance(1.0)
+        return measured, changed
+
+    @pytest.mark.parametrize("working", [False, True], ids=["machine", "work"])
+    @pytest.mark.parametrize("mode", ["wcs", "tlo", "setter"])
+    def test_both_tools_are_measured_at_the_configured_position(self, macros, machine, mode, working):
+        # the position that is not used by the mode points elsewhere
+        unused = (-1.0, -2.0)
+        macros.load_cfg(
+            {
+                "tool_change_mode": mode,
+                "tool_probe_pos": (*(unused if mode == "setter" else self.MEASURE_POS), 0.0),
+                "tool_probe_working": working,
+                "tool_setter_pos": self.MEASURE_POS if mode == "setter" else unused,
+                "tool_setter_working": working,
+                "tool_change_pos": self.CHANGE_POS,
+                "safe_pos": (0.0, 0.0, -1.0),
+            }
+        )
+        x, y = self.MEASURE_POS
+        if working:
+            x, y = x + self.WORK_ZERO[0], y + self.WORK_ZERO[1]
+
+        measured, changed = self.run_tool_change(macros, machine)
+
+        # two probing moves, fast and slow, for each of the two tools
+        assert measured == [pytest.approx((x, y, self.CONTACT_Z), abs=1e-3)] * 4
+        if mode == "setter":
+            assert changed[0][:2] == pytest.approx(self.CHANGE_POS[:2])
+        else:
+            assert changed == [pytest.approx(self.CHANGE_POS)]
+        assert machine.mpos == pytest.approx(self.START, abs=1e-3)
+
+
 class TestGCodeMacro:
     @pytest.fixture
     def gcr(self, cfg):
@@ -452,7 +522,7 @@ class TestGCodeMacro:
 
     def test_no_trailing_blank_line(self, gcr, frozen_dro, wsp, probe_data):
         macro = GCodeMacro(frozen_dro, "M6", gcr)
-        assert len(macro.macro_lines) == 37
+        assert len(macro.macro_lines) == 34
 
     def test_broken_template_does_not_break_the_job(self, macrodir, cfg, frozen_dro, wsp, probe_data):
         (macrodir / "macros" / "tool_change_wcs.gcode").write_text("G01 Z@NOT_A_TAG@\n", encoding="utf-8")
