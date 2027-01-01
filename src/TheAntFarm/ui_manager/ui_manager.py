@@ -1,7 +1,7 @@
 import logging
 from typing import Dict
 
-from log_console_bar import LogConsoleBar
+from log_console_panel import LogConsolePanel
 from PySide6.QtCore import QObject, Slot
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import QMessageBox
@@ -32,7 +32,7 @@ class UiManager(QObject):
         self.settings = settings
         self.style_manager = style_manager
 
-        self._add_console_bar()
+        self._add_console_panel()
         self.hide_show_console()
         self.hide_show_preferences_tab()
         self._previous_main_tab_index = 0
@@ -88,6 +88,10 @@ class UiManager(QObject):
         self.ui.actionHide_Show_Align_Tab.triggered.connect(self.hide_show_align_tab)
         self.ui.actionSettings_Preferences.triggered.connect(self.hide_show_preferences_tab)
 
+        self.ui.log_console_panel.restore(
+            app_settings.console_detached, app_settings.console_height, app_settings.console_window_geometry
+        )
+        self._name_detach_action()
         self.main_win.ui.actionHide_Show_Console.setChecked(app_settings.console_visibility)
         self.hide_show_console()
         self._setup_console_zoom(app_settings)
@@ -103,6 +107,10 @@ class UiManager(QObject):
     def save_all_settings(self):
         """Saves all settings in the configuration files."""
         all_settings_od = {"jobs_settings": self.ui_create_job_m.get_all_jobs_settings()}
+        app_settings, panel = self.settings.app_settings, self.ui.log_console_panel
+        app_settings.console_detached = panel.detached
+        app_settings.console_height = panel.height
+        app_settings.console_window_geometry = panel.window_geometry
         self.settings.write_all_settings(all_settings_od)
 
     def _on_main_tab_changed(self, new_index):
@@ -161,36 +169,56 @@ class UiManager(QObject):
         self.ui.action_console_zoom_out.triggered.connect(console.zoom_out)
         self.ui.action_console_reset_zoom.triggered.connect(console.reset_zoom)
 
-    def _add_console_bar(self) -> None:
-        """Add the filter and the search of the console to the status bar, just under it.
-
-        A row of its own would take the height of the machine buttons in a small window.
-        """
-        console = self.ui.logging_plain_te
-        bar = self.ui.log_console_bar = LogConsoleBar()
-        self.ui.status_bar.addPermanentWidget(bar)
+    def _add_console_panel(self) -> None:
+        """Put the console in its panel, and connect the filter, the search and the detached window."""
+        ui = self.ui
+        console = ui.logging_plain_te
+        panel = ui.log_console_panel = LogConsolePanel(self.main_win, ui.main_tab_widget, console)
+        bar = panel.bar
         bar.filter_changed.connect(console.set_filter)
         bar.search_changed.connect(lambda text: bar.show_result(console.set_search(text)))
         bar.find_requested.connect(lambda backward: bar.show_result(console.find_match(backward)))
-        self.ui.action_console_search.triggered.connect(self.search_in_console)
+        bar.detach_tb.setDefaultAction(ui.action_console_detach)
+        ui.action_console_search.triggered.connect(self.search_in_console)
+        ui.action_console_detach.triggered.connect(lambda: self.detach_console(not panel.detached))
+        panel.close_requested.connect(lambda: self._show_console(False))
+        # The shortcuts of the main window do not work while another window is active
+        panel.window.addActions([ui.actionHide_Show_Console, ui.action_console_search, *self._console_actions()])
+
+    def _console_actions(self) -> list:
+        """The menu entries that need the console to be shown."""
+        names = ("zoom_in", "zoom_out", "reset_zoom", "detach")
+        return [getattr(self.ui, f"action_console_{name}") for name in names]
+
+    def _show_console(self, visible: bool) -> None:
+        self.ui.actionHide_Show_Console.setChecked(visible)
+        self.hide_show_console()
 
     def search_in_console(self) -> None:
         """Go to the search field, showing the console if it is hidden."""
         if not self.ui.actionHide_Show_Console.isChecked():
-            self.ui.actionHide_Show_Console.setChecked(True)
-            self.hide_show_console()
-        self.ui.log_console_bar.focus_search()
+            self._show_console(True)
+        self.ui.log_console_panel.focus_search()
+
+    def detach_console(self, detached: bool) -> None:
+        """Move the console to a window of its own, or back under the tabs."""
+        self.ui.log_console_panel.set_detached(detached)
+        self._name_detach_action()
+
+    def _name_detach_action(self) -> None:
+        detached = self.ui.log_console_panel.detached
+        verb, place = ("Attach", "back under the tabs") if detached else ("Detach", "to a window of its own")
+        action = self.ui.action_console_detach
+        action.setText(f"{verb} Console")
+        action.setIconText(verb)
+        action.setToolTip(f"Move the console {place} (Shift+F4)")
 
     def hide_show_console(self):
         """Hide/Show logging console."""
         visible = self.ui.actionHide_Show_Console.isChecked()
-        if visible:
-            self.ui.logging_plain_te.show()
-        else:
-            self.ui.logging_plain_te.hide()
-        self.ui.log_console_bar.setVisible(visible)
-        for name in ("zoom_in", "zoom_out", "reset_zoom"):
-            getattr(self.ui, f"action_console_{name}").setEnabled(visible)
+        self.ui.log_console_panel.set_visible(visible)
+        for action in self._console_actions():
+            action.setEnabled(visible)
 
     def init_tabs_visibility_status(self):
         """Hide/Show Align and Settings/Preferences tabs according to the

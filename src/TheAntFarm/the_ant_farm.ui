@@ -10463,12 +10463,6 @@
         <height>34</height>
        </size>
       </property>
-      <property name="maximumSize">
-       <size>
-        <width>16777215</width>
-        <height>200</height>
-       </size>
-      </property>
       <property name="readOnly">
        <bool>true</bool>
       </property>
@@ -10521,6 +10515,7 @@
     </widget>
     <addaction name="actionHide_Show_Console"/>
     <addaction name="menu_set_level"/>
+    <addaction name="action_console_detach"/>
     <addaction name="action_console_search"/>
     <addaction name="separator"/>
     <addaction name="action_console_zoom_in"/>
@@ -10558,6 +10553,20 @@
    </property>
    <property name="shortcut">
     <string>F4</string>
+   </property>
+  </action>
+  <action name="action_console_detach">
+   <property name="text">
+    <string>Detach Console</string>
+   </property>
+   <property name="iconText">
+    <string>Detach</string>
+   </property>
+   <property name="toolTip">
+    <string>Move the console to a window of its own (Shift+F4)</string>
+   </property>
+   <property name="shortcut">
+    <string>Shift+F4</string>
    </property>
   </action>
   <action name="action_console_search">

@@ -22,7 +22,7 @@ class TestHideShowConsole:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = mock_ui
         ui_manager.hide_show_console()
-        mock_ui.logging_plain_te.show.assert_called_once()
+        mock_ui.log_console_panel.set_visible.assert_called_once_with(True)
 
     def test_hide_show_console_not_checked(self):
         mock_ui = MagicMock()
@@ -32,7 +32,7 @@ class TestHideShowConsole:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = mock_ui
         ui_manager.hide_show_console()
-        mock_ui.logging_plain_te.hide.assert_called_once()
+        mock_ui.log_console_panel.set_visible.assert_called_once_with(False)
 
 
 class TestHideShowAlignTab:
@@ -286,7 +286,7 @@ class TestSerialErrorThresholds:
         managers = ("VisualLayer", "UiViewLoadLayerTab", "UiCreateJobLayerTab", "UiControlTab", "UiAlignTab")
         patches = [
             patch(f"TheAntFarm.ui_manager.ui_manager.{name}")
-            for name in (*managers, "UiSettingsPreferencesTab", "UiAbout")
+            for name in (*managers, "UiSettingsPreferencesTab", "UiAbout", "LogConsolePanel")
         ]
         for started in patches:
             started.start()

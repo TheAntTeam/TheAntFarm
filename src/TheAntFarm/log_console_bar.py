@@ -44,7 +44,8 @@ class LogConsoleBar(QWidget):
         layout.addWidget(self.filter_le, 1)
         layout.addSpacing(12)
         layout.addWidget(self.search_le, 1)
-        for widget in (self.previous_tb, self.next_tb, self.result_la):
+        self.detach_tb = QToolButton()  # its text and its action are those of the menu entry
+        for widget in (self.previous_tb, self.next_tb, self.result_la, self.detach_tb):
             layout.addWidget(widget)
 
         self._filter_timer = self._make_timer(self._emit_filter)

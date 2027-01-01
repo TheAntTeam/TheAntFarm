@@ -187,7 +187,8 @@ class TestWindow:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = Ui_MainWindow()
         ui_manager.ui.setupUi(window)
-        ui_manager._add_console_bar()
+        ui_manager.main_win = window
+        ui_manager._add_console_panel()
         yield ui_manager
         window.deleteLater()
 
@@ -468,7 +469,8 @@ class TestBar:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = Ui_MainWindow()
         ui_manager.ui.setupUi(window)
-        ui_manager._add_console_bar()
+        ui_manager.main_win = window
+        ui_manager._add_console_panel()
         ui_manager.hide_show_console()
         for level, text in MESSAGES:
             ui_manager.ui.logging_plain_te.append_message(level, text)
@@ -476,18 +478,20 @@ class TestBar:
         window.deleteLater()
 
     def test_it_is_added_when_the_window_is_built(self, qapp):
+        from ui_the_ant_farm import Ui_MainWindow
+
         module = "TheAntFarm.ui_manager.ui_manager"
         parts = ("VisualLayer", "UiViewLoadLayerTab", "UiCreateJobLayerTab", "UiControlTab", "UiAlignTab")
         parts += ("UiSettingsPreferencesTab", "UiAbout")
-        ui = MagicMock()
-        ui.actionHide_Show_Console.isChecked.return_value = True
+        main_window = QMainWindow()
+        ui = Ui_MainWindow()
+        ui.setupUi(main_window)
         with patch.multiple(module, **{name: MagicMock() for name in parts}):
             with patch.object(UiManager, "apply_initial_window_settings"):
-                UiManager(MagicMock(), ui, MagicMock(), MagicMock(), MagicMock())
+                UiManager(main_window, ui, MagicMock(), MagicMock(), MagicMock())
 
-        ui.status_bar.addPermanentWidget.assert_called_once_with(ui.log_console_bar)
-        assert not ui.log_console_bar.isHidden()
-        ui.log_console_bar.deleteLater()
+        assert ui.status_bar.isAncestorOf(ui.log_console_panel.bar)
+        main_window.deleteLater()
 
     def test_the_smallest_window_has_room_for_the_machine_column(self, window, qapp):
         window.main_tab_widget.setCurrentWidget(window.control_tab)
@@ -497,17 +501,17 @@ class TestBar:
         main_window.show()
         qapp.processEvents()
 
-        assert window.log_console_bar.isVisible()
+        assert window.log_console_panel.bar.isVisible()
         assert window.connection_box.height() >= window.connection_box.sizeHint().height()
 
     def test_the_level_filters_at_once(self, window):
-        bar = window.log_console_bar
+        bar = window.log_console_panel.bar
         bar.level_cb.setCurrentIndex(bar.level_cb.findData(logging.ERROR))
 
         assert window.logging_plain_te.toPlainText() == "ALARM:1\nTraceback"
 
     def test_the_text_filters_after_a_pause_or_with_enter(self, window, qtbot):
-        console, bar = window.logging_plain_te, window.log_console_bar
+        console, bar = window.logging_plain_te, window.log_console_panel.bar
         everything = console.toPlainText()
         bar.filter_le.setText("homed")
         assert console.toPlainText() == everything
@@ -518,7 +522,7 @@ class TestBar:
         assert console.toPlainText() == "Alarm cleared"
 
     def test_search_keys_and_buttons(self, window):
-        console, bar = window.logging_plain_te, window.log_console_bar
+        console, bar = window.logging_plain_te, window.log_console_panel.bar
 
         def line():
             return console.textCursor().block().text()
@@ -537,7 +541,7 @@ class TestBar:
         assert line() == "ALARM:1"
 
     def test_not_found_is_said_and_escape_clears(self, window, qtbot):
-        bar = window.log_console_bar
+        bar = window.log_console_panel.bar
         bar.search_le.setText("no such text")
         qtbot.waitUntil(lambda: bar.result_la.text() == "Not found", timeout=3000)
 
@@ -547,13 +551,13 @@ class TestBar:
         qtbot.waitUntil(lambda: bar.result_la.text() == "", timeout=3000)
 
     def test_the_search_entry_shows_a_hidden_console(self, window):
-        assert window.log_console_bar.isHidden()
+        assert window.log_console_panel.bar.isHidden()
 
         window.action_console_search.trigger()
 
         assert window.actionHide_Show_Console.isChecked()
-        assert not window.log_console_bar.isHidden() and not window.logging_plain_te.isHidden()
+        assert not window.log_console_panel.bar.isHidden() and not window.logging_plain_te.isHidden()
 
-        window.log_console_bar.search_le.setText("old")
+        window.log_console_panel.bar.search_le.setText("old")
         window.action_console_search.trigger()
-        assert window.log_console_bar.search_le.selectedText() == "old"
+        assert window.log_console_panel.bar.search_le.selectedText() == "old"
