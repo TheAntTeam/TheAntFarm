@@ -1090,6 +1090,71 @@ class TestAlarmWhileStreamingOnTheSimulator:
         assert self.prompts == []
 
 
+TWO_TOOL_CHANGES_JOB = ["G21\n", "G90\n", "T1\n", "M6\n", "M5\n", "T2\n", "M6\n", "M5\n"]
+
+
+class TestToolChangeCorrectionOnTheSimulator:
+    """After a tool change the work zero is on the board for the new tool, whatever its length."""
+
+    STEP_S = 0.1
+    BOARD_Z = -26.0  # machine Z where the first tool touches the board
+
+    def _run(self, worker, settings, mode, contacts, seconds=300.0):
+        """Stream the job; at each M0 mount a tool that touches at the next of ``contacts``."""
+        from grbl_simulator import GrblSimulator
+
+        settings.machine_settings.tool_change_mode = mode
+        settings.machine_settings.tool_probe_z_limit = -15.0
+        sim = GrblSimulator(probe_contact_z=self.BOARD_Z)
+        for line in (f"G10 L2 P1 X-100 Y-80 Z{self.BOARD_Z}", "G90 G21 G54", "G53 G0 X-90 Y-70 Z-1"):
+            sim.receive(f"{line}\n".encode())
+            sim.advance(60.0)
+        sim.read_output()
+
+        def to_simulator(data):
+            sim.receive(data if isinstance(data, bytes) else data.encode())
+
+        def deliver():
+            for line in sim.read_output().decode().splitlines(True):
+                worker.serialRxQueue.put(line)
+                worker.parse_rx_queue()
+
+        worker.serial_send_s.connect(to_simulator)
+        sim.receive(b"?")
+        sim.advance(self.STEP_S)
+        deliver()
+
+        contacts = list(contacts)
+        errors = []  # height of the work zero over the board, for the line after each change
+        mounted = None
+        worker.send_gcode_lines(list(TWO_TOOL_CHANGES_JOB))
+        for _ in range(round(seconds / self.STEP_S)):
+            while not worker.serialTxQueue.empty():
+                to_simulator(worker.serialTxQueue.get())
+            deliver()
+            sim.receive(b"?")
+            sim.advance(self.STEP_S)
+            deliver()
+            if sim.state.startswith("Hold"):
+                mounted = sim.probe_contact_z = contacts.pop(0)
+                sim.cycle_start()
+            elif mounted is not None and not worker.macro_on:
+                errors.append(sim.wco[2] - mounted)
+                mounted = None
+            if not worker.sending_file:
+                break
+        assert worker.job_aborted is False
+        assert contacts == []
+        return errors
+
+    @pytest.mark.parametrize("mode", ["wcs", "tlo", "setter"])
+    @pytest.mark.parametrize("contacts", [(-23.0, -27.0), (-28.0, -24.5)], ids=["longer first", "shorter first"])
+    def test_the_work_zero_follows_the_length_of_the_tool(self, worker, settings, mode, contacts):
+        errors = self._run(worker, settings, mode, contacts)
+
+        assert errors == pytest.approx([0.0, 0.0], abs=2e-3)
+
+
 OV_STATUS = "<Run|MPos:0.000,0.000,0.000|FS:300,1000|Ov:{},{},{}>\n"
 
 

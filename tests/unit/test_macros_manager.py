@@ -1,5 +1,7 @@
 """Tests for the macro system: tag catalog, template validation and expansion."""
 
+from collections import deque
+
 import numpy as np
 import pytest
 
@@ -512,17 +514,49 @@ class TestGCodeMacro:
 
     def test_lines_are_expanded_one_by_one(self, gcr, frozen_dro, wsp, probe_data):
         macro = GCodeMacro(frozen_dro, "M6", gcr)
+        new_tool, old_tool = probe_data
+        measured = deque(maxlen=2)
+        readings = [old_tool, old_tool, new_tool, new_tool]  # a fast and a slow probe for each tool
         lines = []
         while True:
-            line = macro.get_next_line(wsp, probe_data)
+            line = macro.get_next_line(wsp, measured)
             if line is None:
                 break
             lines.append(line.rstrip("\n"))
+            if line.startswith("G38.2"):
+                measured.appendleft(readings.pop(0))
         assert lines == GOLDEN_WCS
 
     def test_no_trailing_blank_line(self, gcr, frozen_dro, wsp, probe_data):
         macro = GCodeMacro(frozen_dro, "M6", gcr)
         assert len(macro.macro_lines) == 34
+
+    @pytest.mark.parametrize(
+        "template, readings",
+        [
+            ("G38.2 Z-15\nM0\nG38.2 Z-15\n", [-10.0, -7.0]),
+            ("G38.2 Z-15\nG38.2 Z-15\nM0 (then G38.2)\nG38.2 Z-15\nG38.2 Z-15\n", [-10.1, -10.0, -7.1, -7.0]),
+            ("M0\nG38.2 Z-15\nG38.2 Z-15\nM00\nG38.2 Z-15\nG38.2 Z-15\nM0\n", [-10.1, -10.0, -7.1, -7.0]),
+            ("G38.2 Z-15\nG38.2 Z-15\nM0\nM0\nG38.2 Z-15\n", [-10.1, -10.0, -7.0]),
+        ],
+        ids=["one probe per tool", "two probes per tool", "pauses before and after", "two pauses in a row"],
+    )
+    def test_the_new_tool_is_compared_with_the_old_one(self, macrodir, cfg, frozen_dro, template, readings):
+        """The old tool is the last probe before the tool is changed, however many probes follow."""
+        path = macrodir / "macros" / "tool_change_wcs.gcode"
+        path.write_text(template + "G43.1 Z@TLO_TYPE_N@\n", encoding="utf-8")
+        gcoder = GCoder("dummy", machining_type="commander")
+        gcoder.load_cfg(cfg)
+        macro = GCodeMacro(frozen_dro, "M6", gcoder, local_path=str(macrodir))
+        probe_data = deque([[0.0, 0.0, -1.0]] * 2, maxlen=2)
+        lines = []
+        while (line := macro.get_next_line({}, probe_data)) is not None:
+            lines.append(line)
+            if line.startswith("G38.2"):
+                probe_data.appendleft([0.0, 0.0, readings.pop(0)])
+
+        assert readings == []
+        assert lines[-1] == "G43.1 Z3.0000\n"
 
     def test_broken_template_does_not_break_the_job(self, macrodir, cfg, frozen_dro, wsp, probe_data):
         (macrodir / "macros" / "tool_change_wcs.gcode").write_text("G01 Z@NOT_A_TAG@\n", encoding="utf-8")
