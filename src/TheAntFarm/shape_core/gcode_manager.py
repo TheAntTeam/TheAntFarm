@@ -4,7 +4,7 @@ import re
 import time
 from collections import OrderedDict as od
 from datetime import datetime
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 import scipy.interpolate as spi
@@ -531,6 +531,16 @@ class GCoder:
 
 
 class GCodeMacro:
+    """Lines of a macro, resolved one at a time while the job is streamed.
+
+    The tool change macros measure the old tool, pause (``M0``) for the change and measure the new tool.
+    The last probe before that pause is kept as the previous measurement of the placeholders: the macro may
+    probe each tool more than once, so the previous probe can belong to the new tool too.
+    """
+
+    PAUSE_PATTERN = re.compile(r"^\s*M0?0(?!\d)", re.IGNORECASE)
+    PROBE_PATTERN = re.compile(r"^[^(;]*G38\.", re.IGNORECASE)
+
     def __init__(self, freezed_dro, macro_type="M6", gcr=None, local_path=""):
         self.id = 0
         self.macro_type = macro_type
@@ -548,16 +558,29 @@ class GCodeMacro:
             self.error = exc
             macro_code = ""
         self.macro_lines = macro_code.splitlines()
+        self.probed = False
+        self.old_tool_probe: Optional[List[float]] = None
 
     @property
     def ok(self):
         """True when the macro could be loaded and can be streamed."""
         return self.error is None
 
+    def _measurements(self, line: str, probe_data: Sequence[List[float]]) -> Sequence[List[float]]:
+        """Probe results for ``line``, newest first, with the old tool as the previous one once it is changed."""
+        if self.PROBE_PATTERN.match(line):
+            self.probed = True
+        elif self.probed and self.old_tool_probe is None and self.PAUSE_PATTERN.match(line):
+            self.old_tool_probe = probe_data[0]
+        if self.old_tool_probe is None:
+            return probe_data
+        return [probe_data[0], self.old_tool_probe]
+
     def get_next_line(self, wsp, probe_data):
         if self.id < len(self.macro_lines):
             line = self.macro_lines[self.id] + "\n"
             self.id += 1
+            probe_data = self._measurements(line, probe_data)
             try:
                 return self.gcc.compute_tag(line, wsp, probe_data, self.freezed_dro)
             except MacroError as exc:
