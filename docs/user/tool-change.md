@@ -24,14 +24,17 @@ With **Hold On Probe** on, the machine also waits before each measurement, to at
 
 Choose one in **Settings/Preferences › Jobs/Machine Settings › Tool Change Mode**:
 
-| Mode | Measured on | How the difference is applied | Work zero |
-|---|---|---|---|
-| `wcs` (default) | the board, at the Tool Probe position | Z of the work zero moved by the difference | changed |
-| `tlo` | the board, at the Tool Probe position | tool length offset (`G43.1`) | unchanged |
-| `setter` | a fixed tool setter, at the Tool Setter position | tool length offset (`G43.1`) | unchanged |
+| Mode | Measured on |
+|---|---|
+| `wcs` (default) | the board, at the Tool Probe position |
+| `tlo` | the board, at the Tool Probe position: the same as `wcs`, kept for the saved settings |
+| `setter` | a fixed tool setter, at the Tool Setter position |
 
-`tlo` and `setter` keep the work zero you set, and add up the differences of consecutive changes. `setter`
-needs a tool setter fixed on the machine bed.
+In every mode the difference is applied to the Z of the work zero (`G54`), so **the tool change modifies the
+work zero**. The correction stays after the end of the job, and the differences of consecutive changes add up.
+If you change a tool without this procedure, set the Z of the work zero again.
+
+`setter` needs a tool setter fixed on the machine bed.
 
 ## Settings
 
