@@ -133,6 +133,18 @@ class MacroContext:
         except (IndexError, KeyError, TypeError) as exc:
             raise MacroDataError("Two probing cycles are needed to compute the tool length") from exc
 
+    def work_zero_z(self) -> float:
+        """Machine Z of the ``G54`` work zero for the new tool.
+
+        The tool length offset found at the start of the macro is included, because the macros cancel it
+        (``G49``) and GRBL forgets it at every reset, while the work zero is stored.
+        """
+        try:
+            current = float(self.wsp["G54"][2])
+        except (KeyError, IndexError, TypeError, ValueError) as exc:
+            raise MacroDataError("Work zero G54 not available in the $# report") from exc
+        return current + self.tlo() + self.tlo_delta()
+
 
 #: Default configuration of the macros. The values provided by the application
 #: (machine settings) override them, see :meth:`Macros.load_cfg`.
@@ -260,7 +272,8 @@ TAGS: Dict[str, Tag] = {
         Tag("SPINDLE_STOP", _spindle_stop, "Stop the spindle before the tool change"),
         Tag("SPINDLE_DWELL", _cfg_scalar("spindle_stop_dwell"), "Dwell used to wait the spindle spin down"),
         Tag("SPINDLE_START", _spindle_start, "Restart the spindle at the job speed"),
-        # -- tool length offset --------------------------------------------
+        # -- tool length correction ----------------------------------------
+        Tag("WORK_ZERO_Z", lambda ctx: ctx.fmt(ctx.work_zero_z()), "Z of the G54 work zero for the new tool"),
         Tag("TLO_TYPE_A", _tlo("A"), "Tool length offset to apply (add to the current one)"),
         Tag("TLO_TYPE_N", _tlo("N"), "Tool length offset measured by the last two probes"),
     )
@@ -279,13 +292,13 @@ class MacroSpec:
 
 
 #: Supported macros. ``variants`` maps a mode to a template file so that the
-#: procedure can be selected from the settings (e.g. WCS re-datum vs TLO).
+#: procedure can be selected from the settings (e.g. board vs fixed tool setter).
 MACROS: Dict[str, MacroSpec] = {
     "M6": MacroSpec(
         id="M6",
         variants={
             "wcs": "tool_change_wcs.gcode",  # probe the workpiece, re-datum G54
-            "tlo": "tool_change_tlo.gcode",  # probe the workpiece, apply a TLO
+            "tlo": "tool_change_tlo.gcode",  # same as wcs, kept for the saved settings
             "setter": "tool_change_setter.gcode",  # probe the fixed tool setter
         },
         default_variant="wcs",

@@ -70,7 +70,7 @@ def probe_data():
 
 @pytest.fixture
 def wsp():
-    return {"TLO": 0.25}
+    return {"TLO": 0.25, "G54": np.array([10.0, 10.0, 9.75])}
 
 
 @pytest.fixture
@@ -99,6 +99,11 @@ class TestMacroContext:
         context = macros.make_context(wsp, [], dro)
         with pytest.raises(MacroDataError):
             context.probe("PRE", "Z")
+
+    def test_missing_work_zero(self, macros, probe_data, dro):
+        context = macros.make_context({"TLO": 0.0}, probe_data, dro)
+        with pytest.raises(MacroDataError):
+            context.work_zero_z()
 
     def test_missing_tlo(self, macros, probe_data, dro):
         context = macros.make_context({}, probe_data, dro)
@@ -157,6 +162,7 @@ class TestTagCatalog:
             ("SPINDLE_START", "M3"),
             ("TLO_TYPE_A", "8.2500"),
             ("TLO_TYPE_N", "8.0000"),
+            ("WORK_ZERO_Z", "18.0000"),
         ],
     )
     def test_tag_value(self, macros, context, tag, expected):
@@ -366,7 +372,7 @@ GOLDEN_WCS = [
     "G91 G00 Z1.5000",
     "G90",
     "G38.2 Z-11.0000 F50.0000",
-    "G10 P1 L20 Z-9.0000",
+    "G10 P1 L2 Z18.0000",
     "G53 G01 Z-1.0000 F80.0000",
     "G54",
     "G01 F300.0000",
@@ -376,11 +382,10 @@ GOLDEN_WCS = [
 ]
 
 GOLDEN_TLO = list(GOLDEN_WCS)
-GOLDEN_TLO[27] = "G43.1 Z8.2500"
 
 GOLDEN_SETTER = [
     "(The Ant Tool Change - fixed tool setter)",
-    "(Tool length is measured on the setter, the work zero is not modified)",
+    "(Tool length is measured on the setter, the work zero follows the difference)",
     "(Homing is required: the G53 moves use absolute machine positions)",
     "G21",
     "G49",
@@ -401,7 +406,7 @@ GOLDEN_SETTER = [
     "G91 G00 Z1.5000",
     "G90",
     "G38.2 Z-11.0000 F50.0000",
-    "G43.1 Z8.2500",
+    "G10 P1 L2 Z18.0000",
     "G53 G01 Z-1.0000 F80.0000",
     "G54",
     "G01 F300.0000",
@@ -457,9 +462,10 @@ class TestToolChangeMoves:
     def run_tool_change(self, macros, machine):
         """Stream the procedure; return the points where the tools are measured and changed."""
         dro = {"WPO": list(machine.wpos), "MPO": list(machine.mpos)}
+        wsp = {"TLO": 0.0, "G54": self.WORK_ZERO}
         probe_data, measured, changed = [], [], []
         for template_line in macros.get_macro_string("M6").splitlines():
-            line = macros.compute_tag(template_line, {"TLO": 0.0}, probe_data, dro)
+            line = macros.compute_tag(template_line, wsp, probe_data, dro)
             self.send(machine, line)
             if line.startswith("G38.2"):
                 probe_data.insert(0, list(machine.mpos))

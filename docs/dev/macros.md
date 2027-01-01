@@ -72,8 +72,12 @@ tool or the wrong tool length offset.
    work (G54) positions, selected by `tool_probe_working`,
    `tool_setter_working` and `tool_change_working`. Probe *values* are always
    converted to work coordinates by `MacroContext.probe()`.
-4. **Probe data** is a `deque(maxlen=2)` of machine coordinates: index 0 is the
-   last probing cycle, index 1 the previous one.
+4. **Probe data** holds two measurements in machine coordinates: index 0 is the
+   last probing cycle, index 1 the previous one. From the pause of the tool change
+   on, index 1 is the **old tool**: `GCodeMacro` keeps the last probe made before
+   the first `M0` that follows a probe, so each tool can be probed more than once.
+   That `M0` must be written in the template; the one of `PROBE_HOLD_BEFORE` does
+   not count. Without it, index 1 is simply the previous probing cycle.
 5. **`G53` requires homing.** GRBL does not report the homed state; the
    application tracks it and warns before a tool change without homing, see M-02.
 
@@ -87,11 +91,12 @@ tool or the wrong tool length offset.
 | Probe position | `PROBE_POS_X`, `PROBE_POS_Y`, `PROBE_POS_MIN`, `PROBE_TYPE_POS` |
 | Feed rates | `PROBE_FEED_XY`, `PROBE_FEED_FAST`, `PROBE_FEED_SLOW`, `CHANGE_FEED_FAST`, `CHANGE_FEED_SLOW` |
 | Probing | `PROBE_HOLD_BEFORE`, `PROBE_BACKOFF` |
-| Measured values (work coordinates) | `PROBE_VALUE_PREX/Y/Z` (previous cycle), `PROBE_VALUE_ACTX/Y/Z` (last cycle) |
+| Measured values (work coordinates) | `PROBE_VALUE_PREX/Y/Z` (old tool, or previous cycle before the change), `PROBE_VALUE_ACTX/Y/Z` (last cycle) |
 | Tool change position | `CHANGE_POS_X`, `CHANGE_POS_Y`, `CHANGE_POS_Z`, `CHANGE_TYPE_POS` |
 | Tool setter | `SETTER_POS_X`, `SETTER_POS_Y`, `SETTER_TYPE_POS` |
 | Safety / machine | `SAFE_POS_Z`, `PRE_POS_X`, `PRE_POS_Y`, `PRE_POS_Z`, `SPINDLE_STOP`, `SPINDLE_DWELL`, `SPINDLE_START` |
-| Tool length | `TLO_TYPE_A` (current TLO + measured difference), `TLO_TYPE_N` (measured difference only) |
+| Tool length | `WORK_ZERO_Z` (machine Z of the `G54` work zero for the new tool: `G54` + current TLO + measured difference) |
+| Tool length, for customized macros | `TLO_TYPE_A` (current TLO + measured difference), `TLO_TYPE_N` (measured difference only) |
 
 Adding a placeholder means adding one `Tag(...)` entry: template validation,
 the golden tests and the "single line" test pick it up automatically.
@@ -129,15 +134,23 @@ that the settings do not provide yet fall back to the defaults, see M-01.
 
 | Variant | Probing reference | Correction | Work zero |
 |---|---|---|---|
-| `wcs` (default) | the workpiece | `G10 P1 L20 Z<previous probe>` | modified |
-| `tlo` | the workpiece | `G43.1 Z<TLO + difference>` | untouched |
-| `setter` | the fixed tool setter | `G43.1 Z<TLO + difference>` | untouched |
+| `wcs` (default) | the workpiece | `G10 P1 L2 Z<work zero + difference>` | modified |
+| `tlo` | the workpiece | as `wcs` | modified |
+| `setter` | the fixed tool setter | as `wcs` | modified |
 
 All three: `G21`, `G49`, spindle stop with dwell, two stage probing, explicit
-`M0` message, spindle restart at the end. `tlo` and `setter` accumulate the
-measured difference on the tool length offset reported by `$#` at the beginning
-of the macro, so consecutive changes keep adding up (the `G49` in the header
-clears the machine state, the accumulated value is re-applied by `TLO_TYPE_A`).
+`M0` message, spindle restart at the end. `tlo` now does the same as `wcs`; the
+name is kept for the saved settings.
+
+The correction is written in the work zero and not in a tool length offset
+(`G43.1`), because GRBL forgets the offset at every reset and the application
+resets the machine at the end of every job: the next job would start with the
+wrong Z. The work zero is stored by the firmware, so consecutive changes add up,
+also across jobs and power cycles. An offset already active when the macro starts
+is included in the new work zero, because the `G49` in the header cancels it.
+
+`G10 L2` writes a computed value. `G10 L20` would use the position where the axis
+stopped, which is slightly past the contact because of the deceleration.
 
 ---
 
@@ -379,8 +392,9 @@ undone without consequences.
 2. **Probe coordinate space.** Touch the probe, read `?` (MPos and WPos) and the
    `[PRB:]` value: `PRB` must equal `MPos` of the same instant, not `WPos`.
    `MacroContext.probe()` assumes machine coordinates.
-3. **`G43.1` sign.** Put a dial indicator under the tool, send
-   `G43.1 Z10`, then `G0 Z0`: the axis must move **up** by 10 mm (GRBL applies
+3. **`G43.1` sign** (customized macros that use `TLO_TYPE_A` or `TLO_TYPE_N`).
+   Put a dial indicator under the tool, send `G43.1 Z10`, then `G0 Z0`: the axis
+   must move **up** by 10 mm (GRBL applies
    the offset to the machine position). If it moves down, invert the sign in
    `_tlo()`.
 4. **Two stage probing repeatability.** Run five probing cycles with the fast

@@ -1,5 +1,5 @@
 (The Ant Tool Change - fixed tool setter)
-(Tool length is measured on the setter, the work zero is not modified)
+(Tool length is measured on the setter, the work zero follows the difference)
 (Homing is required: the G53 moves use absolute machine positions)
 G21
 G49
@@ -20,7 +20,7 @@ G38.2 Z@PROBE_POS_MIN@ F@PROBE_FEED_FAST@
 G91 G00 Z@PROBE_BACKOFF@
 G90
 G38.2 Z@PROBE_POS_MIN@ F@PROBE_FEED_SLOW@
-G43.1 Z@TLO_TYPE_A@
+G10 P1 L2 Z@WORK_ZERO_Z@
 G53 G01 Z@SAFE_POS_Z@ F@PROBE_FEED_FAST@
 G54
 G01 F@PROBE_FEED_XY@
