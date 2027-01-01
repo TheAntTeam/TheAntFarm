@@ -12,15 +12,6 @@ class TestUiManagerConstants:
 
         assert UiManager.L_NAMES == ("TOP", "BOTTOM", "PROFILE", "DRILL", "NO COPPER TOP", "NO COPPER BOTTOM")
 
-    def test_log_colors(self):
-        from TheAntFarm.ui_manager.ui_manager import UiManager
-
-        assert UiManager.LOG_COLORS[10] == "white"
-        assert UiManager.LOG_COLORS[20] == "light blue"
-        assert UiManager.LOG_COLORS[30] == "orange"
-        assert UiManager.LOG_COLORS[40] == "red"
-        assert UiManager.LOG_COLORS[50] == "purple"
-
 
 class TestHideShowConsole:
     def test_hide_show_console_checked(self):
@@ -31,7 +22,7 @@ class TestHideShowConsole:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = mock_ui
         ui_manager.hide_show_console()
-        mock_ui.logging_plain_te.show.assert_called_once()
+        mock_ui.log_console_panel.set_visible.assert_called_once_with(True)
 
     def test_hide_show_console_not_checked(self):
         mock_ui = MagicMock()
@@ -41,7 +32,7 @@ class TestHideShowConsole:
         ui_manager = UiManager.__new__(UiManager)
         ui_manager.ui = mock_ui
         ui_manager.hide_show_console()
-        mock_ui.logging_plain_te.hide.assert_called_once()
+        mock_ui.log_console_panel.set_visible.assert_called_once_with(False)
 
 
 class TestHideShowAlignTab:
@@ -295,7 +286,7 @@ class TestSerialErrorThresholds:
         managers = ("VisualLayer", "UiViewLoadLayerTab", "UiCreateJobLayerTab", "UiControlTab", "UiAlignTab")
         patches = [
             patch(f"TheAntFarm.ui_manager.ui_manager.{name}")
-            for name in (*managers, "UiSettingsPreferencesTab", "UiAbout")
+            for name in (*managers, "UiSettingsPreferencesTab", "UiAbout", "LogConsolePanel")
         ]
         for started in patches:
             started.start()

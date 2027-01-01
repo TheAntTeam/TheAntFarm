@@ -20,14 +20,15 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QAbstract
     QCheckBox, QComboBox, QDoubleSpinBox, QFrame,
     QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
     QLabel, QLayout, QLineEdit, QMainWindow,
-    QMenu, QMenuBar, QPlainTextEdit, QProgressBar,
-    QPushButton, QRadioButton, QScrollArea, QSizePolicy,
-    QSlider, QSpacerItem, QSpinBox, QStackedWidget,
-    QStatusBar, QTabWidget, QTableWidget, QTableWidgetItem,
-    QTextEdit, QToolButton, QVBoxLayout, QWidget)
+    QMenu, QMenuBar, QProgressBar, QPushButton,
+    QRadioButton, QScrollArea, QSizePolicy, QSlider,
+    QSpacerItem, QSpinBox, QStackedWidget, QStatusBar,
+    QTabWidget, QTableWidget, QTableWidgetItem, QTextEdit,
+    QToolButton, QVBoxLayout, QWidget)
 
 from combobox_elide_left import ComboBoxElideLeft
 from combobox_filter_enter import ComboBoxFilterEnter
+from log_console import LogConsole
 from machine_tool_button import MachineToolButton
 from qcamera_label import QCameraLabel
 from qledlabel import QLedLabel
@@ -54,6 +55,16 @@ class Ui_MainWindow(object):
         self.actionHide_Show_Console.setObjectName(u"actionHide_Show_Console")
         self.actionHide_Show_Console.setCheckable(True)
         self.actionHide_Show_Console.setChecked(False)
+        self.action_console_detach = QAction(MainWindow)
+        self.action_console_detach.setObjectName(u"action_console_detach")
+        self.action_console_search = QAction(MainWindow)
+        self.action_console_search.setObjectName(u"action_console_search")
+        self.action_console_zoom_in = QAction(MainWindow)
+        self.action_console_zoom_in.setObjectName(u"action_console_zoom_in")
+        self.action_console_zoom_out = QAction(MainWindow)
+        self.action_console_zoom_out.setObjectName(u"action_console_zoom_out")
+        self.action_console_reset_zoom = QAction(MainWindow)
+        self.action_console_reset_zoom.setObjectName(u"action_console_reset_zoom")
         self.actionSettings_Preferences = QAction(MainWindow)
         self.actionSettings_Preferences.setObjectName(u"actionSettings_Preferences")
         self.actionSettings_Preferences.setCheckable(True)
@@ -4625,12 +4636,11 @@ class Ui_MainWindow(object):
 
         self.verticalLayout_6.addWidget(self.main_tab_widget)
 
-        self.logging_plain_te = QPlainTextEdit(self.central_widget)
+        self.logging_plain_te = LogConsole(self.central_widget)
         self.logging_plain_te.setObjectName(u"logging_plain_te")
         sizePolicy11.setHeightForWidth(self.logging_plain_te.sizePolicy().hasHeightForWidth())
         self.logging_plain_te.setSizePolicy(sizePolicy11)
-        self.logging_plain_te.setMinimumSize(QSize(0, 40))
-        self.logging_plain_te.setMaximumSize(QSize(16777215, 200))
+        self.logging_plain_te.setMinimumSize(QSize(0, 34))
         self.logging_plain_te.setReadOnly(True)
         self.logging_plain_te.setMaximumBlockCount(20000)
 
@@ -4747,6 +4757,12 @@ class Ui_MainWindow(object):
         self.menuFile.addSeparator()
         self.menuConsole.addAction(self.actionHide_Show_Console)
         self.menuConsole.addAction(self.menu_set_level.menuAction())
+        self.menuConsole.addAction(self.action_console_detach)
+        self.menuConsole.addAction(self.action_console_search)
+        self.menuConsole.addSeparator()
+        self.menuConsole.addAction(self.action_console_zoom_in)
+        self.menuConsole.addAction(self.action_console_zoom_out)
+        self.menuConsole.addAction(self.action_console_reset_zoom)
         self.menu_set_level.addAction(self.action_critical)
         self.menu_set_level.addAction(self.action_error)
         self.menu_set_level.addAction(self.action_warning)
@@ -4778,6 +4794,30 @@ class Ui_MainWindow(object):
         self.actionHide_Show_Console.setText(QCoreApplication.translate("MainWindow", u"Hide/Show Console", None))
 #if QT_CONFIG(shortcut)
         self.actionHide_Show_Console.setShortcut(QCoreApplication.translate("MainWindow", u"F4", None))
+#endif // QT_CONFIG(shortcut)
+        self.action_console_detach.setText(QCoreApplication.translate("MainWindow", u"Detach Console", None))
+        self.action_console_detach.setIconText(QCoreApplication.translate("MainWindow", u"Detach", None))
+#if QT_CONFIG(tooltip)
+        self.action_console_detach.setToolTip(QCoreApplication.translate("MainWindow", u"Move the console to a window of its own (Shift+F4)", None))
+#endif // QT_CONFIG(tooltip)
+#if QT_CONFIG(shortcut)
+        self.action_console_detach.setShortcut(QCoreApplication.translate("MainWindow", u"Shift+F4", None))
+#endif // QT_CONFIG(shortcut)
+        self.action_console_search.setText(QCoreApplication.translate("MainWindow", u"Search", None))
+#if QT_CONFIG(shortcut)
+        self.action_console_search.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+F", None))
+#endif // QT_CONFIG(shortcut)
+        self.action_console_zoom_in.setText(QCoreApplication.translate("MainWindow", u"Zoom In", None))
+#if QT_CONFIG(shortcut)
+        self.action_console_zoom_in.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl++", None))
+#endif // QT_CONFIG(shortcut)
+        self.action_console_zoom_out.setText(QCoreApplication.translate("MainWindow", u"Zoom Out", None))
+#if QT_CONFIG(shortcut)
+        self.action_console_zoom_out.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+-", None))
+#endif // QT_CONFIG(shortcut)
+        self.action_console_reset_zoom.setText(QCoreApplication.translate("MainWindow", u"Reset Zoom", None))
+#if QT_CONFIG(shortcut)
+        self.action_console_reset_zoom.setShortcut(QCoreApplication.translate("MainWindow", u"Ctrl+0", None))
 #endif // QT_CONFIG(shortcut)
         self.actionSettings_Preferences.setText(QCoreApplication.translate("MainWindow", u"Show Settings/Preferences", None))
 #if QT_CONFIG(tooltip)

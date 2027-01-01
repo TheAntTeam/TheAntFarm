@@ -34,7 +34,8 @@ class LogHandler(logging.Handler):
         self.signaller.signal.emit(s, record)
 
     def set_handler_features(self):
-        formatter = logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(module)s %(funcName)s %(message)s")
+        # Short lines, easy to read: the date, thread, module and function are only in the log file
+        formatter = logging.Formatter("%(asctime)s  %(levelname)-8s  %(message)s", datefmt="%H:%M:%S")
         self.setFormatter(formatter)
         self.setLevel(logging.INFO)
 
