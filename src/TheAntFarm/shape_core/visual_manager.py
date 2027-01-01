@@ -9,141 +9,14 @@ from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
-from OpenGL import GLU
 from shapely.geometry import Point
-from shapely.geometry.polygon import Polygon
 from shapely.strtree import STRtree
 from vispy.color import Color
 from vispy.scene import PanZoomCamera, visuals
 
+from .triangulation import triangulate
+
 logger = logging.getLogger(__name__)
-
-
-class GLUTess:
-    """
-    Handles the tessellation of complex 2D polygons into triangles using the OpenGL GLU library.
-    This is necessary because GPUs render triangles, but Shapely handles arbitrary polygons
-    (potentially with holes).
-    """
-
-    def __init__(self) -> None:
-        """
-        Initialize the GLU triangulation class.
-        """
-        self.tris: List[Any] = []
-        self.pts: List[Tuple[float, float, float]] = []
-        self.vertex_index: int = 0
-
-    def _on_begin_primitive(self, type: int) -> None:
-        """Callback for the beginning of a primitive (e.g., GL_TRIANGLES)."""
-        pass
-
-    def _on_new_vertex(self, vertex: Any) -> None:
-        """Callback for when a new vertex is generated."""
-        self.tris.append(vertex)
-
-    # Force GLU to return separate triangles (GLU_TRIANGLES)
-    def _on_edge_flag(self, flag: int) -> None:
-        """Callback for edge flags (unused but required to force specific GLU behavior)."""
-        pass
-
-    def _on_combine(self, coords: Tuple[float, float, float], data: Any, weight: Any) -> Tuple[float, float, float]:
-        """
-        Callback for when GLU needs to create a new vertex at an intersection.
-        Returns the coordinates of the new vertex.
-        """
-        return coords[0], coords[1], coords[2]
-
-    def _on_error(self, errno: int) -> None:
-        """
-        Callback for GLU errors.
-        Logs the error code and its string representation.
-        """
-        err_str = GLU.gluErrorString(errno)
-        logger.error(f"GLUTess error: {errno} ({err_str})")
-
-    def _on_end_primitive(self) -> None:
-        """Callback for the end of a primitive."""
-        pass
-
-    def triangulate(self, polygon: Polygon, z: float = 0.0) -> Tuple[List[int], List[Tuple[float, float, float]]]:
-        """
-        Triangulates a Shapely polygon.
-
-        :param polygon: shapely.geometry.polygon.Polygon
-            The polygon to tessellate.
-        :param z: float
-            The Z-coordinate to assign to the vertices.
-        :return: tuple(list, list)
-            - Array of triangle vertex indices [t0i0, t0i1, t0i2, ... ]
-            - Array of polygon points [(x0, y0, z), (x1, y1, z), ... ]
-        """
-        # Create tessellation object
-        tess = GLU.gluNewTess()
-
-        # Setup callbacks
-        GLU.gluTessCallback(tess, GLU.GLU_TESS_BEGIN, self._on_begin_primitive)
-        GLU.gluTessCallback(tess, GLU.GLU_TESS_VERTEX, self._on_new_vertex)
-        GLU.gluTessCallback(tess, GLU.GLU_TESS_EDGE_FLAG, self._on_edge_flag)
-        GLU.gluTessCallback(tess, GLU.GLU_TESS_COMBINE, self._on_combine)
-        GLU.gluTessCallback(tess, GLU.GLU_TESS_ERROR, self._on_error)
-        GLU.gluTessCallback(tess, GLU.GLU_TESS_END, self._on_end_primitive)
-
-        # Reset data buffers
-        del self.tris[:]
-        del self.pts[:]
-        self.vertex_index = 0
-
-        # Define polygon
-        GLU.gluTessBeginPolygon(tess, None)
-
-        def define_contour(contour: Any) -> None:
-            """Helper to define a single contour (exterior or hole) for GLU."""
-            vertices = list(contour.coords)  # Get vertices coordinates
-
-            if vertices[0] == vertices[-1]:  # Open ring if closed
-                vertices = vertices[:-1]
-
-            # Store 3D vertices
-            vertices3d = [(v[0], v[1], z) for v in vertices]
-            self.pts += vertices3d
-
-            GLU.gluTessBeginContour(tess)  # Start contour
-
-            # Pass vertices to GLU
-            for vertex in vertices:
-                point = (vertex[0], vertex[1], z)
-                GLU.gluTessVertex(tess, point, self.vertex_index)
-                self.vertex_index += 1
-
-            GLU.gluTessEndContour(tess)  # End contour
-
-        # Process Polygon exterior
-        define_contour(polygon.exterior)
-
-        # Process Interiors (holes)
-        for interior in polygon.interiors:
-            define_contour(interior)
-
-        # Start tessellation processing
-        GLU.gluTessEndPolygon(tess)
-
-        # Free resources
-        GLU.gluDeleteTess(tess)
-
-        # Post-process indices to handle new vertices created by GLU (intersections)
-        id_counter = len(self.pts)
-        new_tris = self.tris[:]
-        for i, t in enumerate(self.tris):
-            if not isinstance(t, int):
-                # If t is not an int, it's a coordinate tuple from _on_combine
-                self.pts.append((t[0], t[1], z))
-                new_tris[i] = id_counter
-                id_counter += 1
-
-        self.tris = new_tris
-
-        return self.tris, self.pts
 
 
 class VisualLayer:
@@ -455,23 +328,16 @@ class VisualLayer:
         Adds a new geometric layer to the scene.
         Triangulates the Shapely geometries and creates a VisPy mesh.
         """
-        ldata: List[List[Any]] = [[], []]
-        triangulizer = GLUTess()
         order = 0
         order_d = self.TOP_ORDER if self.canvas.view.camera.up == "+z" else self.BTM_ORDER
         if tag in order_d:
             order = order_d[tag]
 
-        # Batch triangulation: Process all geometries in the list
-        for g in geom_list:
-            tri, pts = triangulizer.triangulate(g.geom, 0)
-            # Offset triangle indices to match the current vertex buffer position
-            tri_off = list(np.array(tri[:]) + len(ldata[1]))
-            ldata[0] += tri_off
-            ldata[1] += pts[:]
+        vertices, triangles = triangulate([g.geom for g in geom_list])
+        points = np.column_stack([vertices, np.zeros(len(vertices))])
 
         self.mesh_colors[tag] = color
-        self.create_mesh(tag, ldata, self._resolve_layer_color(color), order, auto_range=auto_range)
+        self.create_mesh(tag, [triangles, points], self._resolve_layer_color(color), order, auto_range=auto_range)
         self.meshes_geom[tag] = geom_list
         self._rebuild_index()
 
@@ -667,12 +533,10 @@ class VisualLayer:
         pts = ldata[1]
 
         if color:
-            mesh_colors = [Color(color).rgba] * int(len(tri) / 3)
-            mesh.set_data(
-                np.asarray(pts), np.asarray(tri, dtype=np.uint32).reshape((-1, 3)), face_colors=np.asarray(mesh_colors)
-            )
+            mesh_colors = np.tile(Color(color).rgba, (len(tri), 1))
+            mesh.set_data(np.asarray(pts), np.asarray(tri, dtype=np.uint32), face_colors=mesh_colors)
         else:
-            mesh.set_data(np.asarray(pts), np.asarray(tri, dtype=np.uint32).reshape((-1, 3)))
+            mesh.set_data(np.asarray(pts), np.asarray(tri, dtype=np.uint32))
         mesh._bounds_changed()
         self.meshes[tag] = mesh
         self.canvas.view.add(mesh)

@@ -39,7 +39,7 @@ Tested with Gerber and drill files from Autodesk Eagle and KiCad, on machines wi
 |-----------|-----------|
 | Language  | Python 3.10 – 3.12 |
 | UI        | PySide6 (Qt6) |
-| 3D Rendering | vispy / PyOpenGL |
+| 3D Rendering | vispy |
 | CNC Protocol | GRBL v1.1 |
 | PCB Parsing | gerbyx |
 | Image Processing | OpenCV |

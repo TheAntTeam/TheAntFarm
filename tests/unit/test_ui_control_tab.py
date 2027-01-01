@@ -6,6 +6,7 @@ Tests focus on the simplified gcode table row selection behavior.
 from unittest.mock import Mock, patch
 
 import pytest
+from PySide6.QtCore import QObject
 
 
 @pytest.mark.usefixtures("qapp")
@@ -155,6 +156,32 @@ class TestGrblSimulatorSettings:
 
         ui_tab.serialWo.set_simulator_s.emit.assert_called_once_with(False, 2.0)
         ui_tab.serialWo.refresh_port_list_s.emit.assert_called_once_with()
+
+
+@pytest.mark.usefixtures("qapp")
+class TestSerialErrorThresholds:
+    @staticmethod
+    def _tab(warning=3, critical=10):
+        from TheAntFarm.ui_manager.ui_control_tab import UiControlTab
+
+        ui_tab = UiControlTab.__new__(UiControlTab)
+        ui_tab.serialWo = Mock()
+        ui_tab.app_settings = Mock(serial_error_warning_threshold=warning, serial_error_critical_threshold=critical)
+        return ui_tab
+
+    def test_startup_applies_the_stored_thresholds(self):
+        ui_tab = self._tab(warning=5, critical=20)
+
+        ui_tab.init_serial_port_cb()
+
+        ui_tab.serialWo.set_error_thresholds_s.emit.assert_called_once_with(5, 20)
+
+    def test_new_thresholds_reach_the_serial_worker(self):
+        ui_tab = self._tab()
+
+        ui_tab.apply_serial_error_thresholds(1, 2)
+
+        ui_tab.serialWo.set_error_thresholds_s.emit.assert_called_once_with(1, 2)
 
 
 class TestRejectedLinePrompt:
@@ -398,6 +425,7 @@ class TestSerialRow:
         ui_tab.enable_override_elements = Mock()
         ui_tab.clear_override_readout = Mock()
         ui_tab.close_rejected_line_prompt = Mock()
+        ui_tab.enable_gcode_rb = Mock()
         return ui_tab
 
     @staticmethod
@@ -496,3 +524,27 @@ class TestJobRunning:
         tab.enable_after_send()
         assert tab.job_running is False
         window.deleteLater()
+
+    def test_a_disconnection_ends_it_and_frees_the_file_list(self, ui_tab):
+        ui_tab.ctrl_layer = Mock()
+        ui_tab.rejected_line_prompt = None
+        ui_tab.enable_control_jog_elements = Mock()
+        ui_tab.enable_override_elements = Mock()
+        ui_tab.clear_override_readout = Mock()
+        QObject.__init__(ui_tab)
+        ui_tab.disable_during_send()
+
+        ui_tab.act_on_disconnection()
+
+        assert ui_tab.job_running is False
+        ui_tab.enable_gcode_rb.assert_called_with(True)
+
+    @pytest.mark.parametrize("connected", [True, False])
+    def test_the_machine_buttons_follow_the_connection_after_a_stop(self, ui_tab, connected):
+        """The end of a stop can arrive after the disconnection."""
+        ui_tab.serial_connection_status = connected
+
+        ui_tab.end_stop()
+
+        for button in (ui_tab.ui.unlock_tb, ui_tab.ui.homing_tb, ui_tab.ui.tool_change_tb):
+            button.setEnabled.assert_called_once_with(connected)

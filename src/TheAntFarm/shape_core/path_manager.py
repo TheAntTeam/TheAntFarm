@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 
 def remap_invalid_ids(kept_indices: List[int], invalid_ids: Iterable[int]) -> List[int]:
-    """Remap invalid path indices after a filtering step.
+    """Remap invalid path indices after a filtering or reordering step.
 
     ``kept_indices[n]`` is the position, in the unfiltered list, of the element
     that is now at position ``n``; ``invalid_ids`` contains positions in the
@@ -402,6 +402,9 @@ class MachinePath:
             logger.info("Optimizing Gerber path...")
             optimizer = GerberPathOptimizer(path)
             path = optimizer.optimize()
+            # The paths have been reordered: the invalid ones must follow them,
+            # otherwise the wrong path is drawn in the warning colour.
+            invalid_paths = remap_invalid_ids(optimizer.order, invalid_paths)
 
         t_d = self.cfg["tool_diameter"]
         self.path = [ToolPath(t_d, self.TYPE_GERBER, path, invalid_paths)]

@@ -330,3 +330,64 @@ class TestGcodeBbox:
         worker.control_controller.get_boundary_box.side_effect = KeyError("job.gcode")
 
         assert worker.get_gcode_bbox("job.gcode") is None
+
+
+class TestDisconnection:
+    """Disconnecting during a job ends it, so it is confirmed first."""
+
+    @pytest.fixture
+    def closed(self, ui_tab):
+        def disconnected():
+            ui_tab.serial_connection_status = False
+
+        ui_tab.act_on_disconnection = Mock(side_effect=disconnected)
+        closed = []
+        ui_tab.ui_serial_close_s.connect(lambda: closed.append(1))
+        return closed
+
+    def test_nothing_is_asked_without_a_job(self, ui_tab, closed):
+        ui_tab.handle_connect_button()
+
+        ui_tab._confirm.assert_not_called()
+        assert closed == [1]
+
+    def test_a_confirmed_disconnection_closes_the_port(self, ui_tab, closed):
+        ui_tab.job_running = True
+
+        ui_tab.handle_connect_button()
+
+        _title, text, details, _label = ui_tab._confirm.call_args.args
+        assert "A job is running" in text
+        assert "does not stop the machine" in details
+        assert closed == [1]
+        ui_tab.act_on_disconnection.assert_called_once()
+
+    def test_a_declined_disconnection_changes_nothing(self, ui_tab, closed):
+        ui_tab.job_running = True
+        ui_tab._confirm.return_value = False
+
+        ui_tab.handle_connect_button()
+
+        assert closed == []
+        ui_tab.act_on_disconnection.assert_not_called()
+
+    def test_too_many_serial_errors_disconnect_without_asking(self, ui_tab, closed):
+        ui_tab.job_running = True
+
+        ui_tab.close_for_error()
+
+        ui_tab._confirm.assert_not_called()
+        assert closed == [1]
+
+    def test_a_connection_lost_during_the_question_is_closed_once(self, ui_tab, closed):
+        ui_tab.job_running = True
+
+        def lost_while_asking(*_args):
+            ui_tab.close_for_error()
+            return True
+
+        ui_tab._confirm.side_effect = lost_while_asking
+
+        ui_tab.handle_connect_button()
+
+        assert closed == [1]

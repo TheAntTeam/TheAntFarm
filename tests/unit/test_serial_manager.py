@@ -28,6 +28,16 @@ class TestSerialManager:
         serial_manager.serial_port.setBaudRate.assert_called_once_with(115200)
         serial_manager.serial_port.setPortName.assert_called_once_with("COM1")
 
+    def test_a_new_connection_forgets_the_lines_of_the_last_one(self, serial_manager):
+        """A line queued while the port was closed must not reach the machine."""
+        serial_manager.serialTxQueue.put("G1 X10\n")
+        serial_manager.residual_string = "o"
+
+        serial_manager.open_port("COM1", 115200)
+
+        assert serial_manager.serialTxQueue.empty()
+        assert serial_manager.residual_string == ""
+
     def test_disconnect(self, serial_manager):
         """Test disconnecting from serial port"""
         # Setup mock port name
@@ -102,6 +112,39 @@ class TestSerialManager:
         # Should have logged critical error and emitted close signal
         assert serial_manager._consecutive_errors == 10
         assert "Critical error:" in caplog.text
+
+    @pytest.mark.parametrize(
+        "warning, critical, first_warning, closed_at",
+        [(3, 10, 3, 10), (5, 20, 5, 20), (1, 2, 1, 2), (0, 2, 1, 2), (4, 4, None, 4), (1, 1, None, 1), (0, 0, None, 1)],
+    )
+    def test_the_thresholds_can_be_set(self, serial_manager, warning, critical, first_warning, closed_at):
+        """The first warning and the closure come at the chosen errors; with equal values the port closes unwarned."""
+        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
+        serial_manager.serial_port.errorString.return_value = "Resource Error"
+        count = 0
+        warned_at, closures = [], []
+        serial_manager.update_console_text_s.connect(
+            lambda text: warned_at.append(count) if text.startswith("Warning") else None
+        )
+        serial_manager.close_for_error_s.connect(lambda: closures.append(count))
+
+        serial_manager.set_error_thresholds_s.emit(warning, critical)
+        for count in range(1, closed_at + 1):
+            serial_manager.serial_error_manager()
+
+        assert closures == [closed_at]
+        assert warned_at == ([] if first_warning is None else list(range(first_warning, closed_at)))
+
+    def test_new_thresholds_keep_the_errors_already_counted(self, serial_manager, qtbot):
+        serial_manager.serial_port.error.return_value = QSerialPort.ResourceError
+        serial_manager.serial_port.errorString.return_value = "Resource Error"
+        for _ in range(2):
+            serial_manager.serial_error_manager()
+
+        serial_manager.set_error_thresholds(1, 3)
+
+        with qtbot.waitSignal(serial_manager.close_for_error_s, timeout=1000):
+            serial_manager.serial_error_manager()
 
     def test_error_type_change_resets_counter(self, serial_manager):
         """Test that changing error type resets the consecutive error counter"""

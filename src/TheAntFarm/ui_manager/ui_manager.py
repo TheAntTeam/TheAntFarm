@@ -61,6 +61,9 @@ class UiManager(QObject):
         self.ui.actionAbout.triggered.connect(self.ui_about_m.show_about_info)
         self.ui_settings_tab_m.save_all_settings_s.connect(self.save_all_settings)
         self.ui_settings_tab_m.grbl_simulator_settings_changed_s.connect(self.ui_control_tab_m.apply_simulator_settings)
+        self.ui_settings_tab_m.serial_error_thresholds_changed_s.connect(
+            self.ui_control_tab_m.apply_serial_error_thresholds
+        )
 
         if self.style_manager:
             self._setup_themed_icons()

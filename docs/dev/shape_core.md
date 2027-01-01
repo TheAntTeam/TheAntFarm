@@ -29,7 +29,7 @@ from TheAntFarm.shape_core import (
 ```
 
 `shape_core/__init__.py` lists the exported names in `__all__`; the
-visualization layer (`VisualLayer`, `GLUTess`) is imported on first access
+visualization layer (`VisualLayer`) is imported on first access
 because it pulls vispy and OpenGL. The old per-module imports
 (`from shape_core.gcode_manager import GCoder`) keep working, so the
 application does not have to be changed in the same commit (see §5.1).
@@ -50,6 +50,7 @@ application does not have to be changed in the same commit (see §5.1).
 | `commands_manager.py` | manual GRBL commands (jog, goto, probe, …) |
 | `align_manager.py` | thin plate spline alignment |
 | `gcode_drill_converter.py` | holes read back from a G-code file |
+| `triangulation.py` | polygons → triangles for the viewer, with Shapely and NumPy |
 | `visual_manager.py` | vispy rendering (imported on demand) |
 
 ## 3. Rules to keep in `shape_core`
@@ -231,11 +232,9 @@ Two warnings are left and are harmless: `scipy.special._cdflib` (a scipy
 hook of PyInstaller) and the `.ico` icon, which PyInstaller only applies on
 Windows and macOS.
 
-**Residual note for the Linux artifact**: the triangulation of the layers uses
-`OpenGL.GLU`/`GLUT`, so the executable needs the system libraries
-`libGLU.so.0` and `libglut.so.0` at runtime (in Debian/Ubuntu: `libglu1-mesa`
-and `freeglut3`). The build machine only needs the `-dev` packages, which the
-workflow installs.
+**Later change**: the layers are triangulated by `triangulation.py`, so `PyOpenGL`
+is no longer a dependency and the executable does not need the GLU and GLUT
+system libraries.
 
 ### 5.6 Test infrastructure
 

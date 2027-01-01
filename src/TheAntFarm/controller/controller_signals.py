@@ -39,6 +39,7 @@ class ControllerSignals(QObject):
     update_file_progress_s = Signal(float, str)  # Update progress info
 
     # Control signals
+    connection_closed_s = Signal()  # The connection has been closed: a job in progress ends
     reset_controller_status_s = Signal()
     stop_send_s = Signal()
     stop_done_s = Signal()  # A stopped job has ended: the reset, if any, has been sent to the machine

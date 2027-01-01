@@ -277,3 +277,26 @@ class TestSetupThemedIcons:
 
         ui_manager.style_manager.set_themed_icon.assert_not_called()
         assert "No widget" in caplog.text
+
+
+class TestSerialErrorThresholds:
+    def test_saved_thresholds_are_passed_to_the_control_tab(self, qapp):
+        from TheAntFarm.ui_manager.ui_manager import UiManager
+
+        managers = ("VisualLayer", "UiViewLoadLayerTab", "UiCreateJobLayerTab", "UiControlTab", "UiAlignTab")
+        patches = [
+            patch(f"TheAntFarm.ui_manager.ui_manager.{name}")
+            for name in (*managers, "UiSettingsPreferencesTab", "UiAbout")
+        ]
+        for started in patches:
+            started.start()
+        try:
+            with patch.object(UiManager, "apply_initial_window_settings"):
+                manager = UiManager(MagicMock(), MagicMock(), MagicMock(), MagicMock(), MagicMock())
+        finally:
+            for started in patches:
+                started.stop()
+
+        manager.ui_settings_tab_m.serial_error_thresholds_changed_s.connect.assert_called_once_with(
+            manager.ui_control_tab_m.apply_serial_error_thresholds
+        )
